@@ -23,6 +23,10 @@ dev = [
 [tool.setuptools.packages.find]
 include = ["zeus_core*", "briques*", "sondes*", "zeus_app*"]
 
+[tool.setuptools.package-data]
+# La page web de la carte voyage avec le paquet.
+zeus_app = ["web/*"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 # Les tests du labo (snmpsim) ne tournent pas par défaut : `pytest -m labo` pour les lancer.
