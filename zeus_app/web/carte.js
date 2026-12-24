@@ -1,6 +1,7 @@
 // Page 2D de la carte : lit /carte toutes les 5 s et dessine sites, équipements et câbles.
 // Sécurité : les données de l'API n'entrent dans la page que par textContent et setAttribute,
 // jamais comme du HTML (un test Python le vérifie).
+import { brancherCamera, interpoler, recentrer } from './camera.js';
 import { cleCable, comparerCartes } from './comparaison.js';
 import { choisirIncident } from './etapes.js';
 
@@ -32,10 +33,12 @@ function el(nom, attributs = {}) {
 }
 
 // Trois couches : les câbles passent sous les équipements, les sites sont au fond.
+// Tout est dans le groupe #monde, que la caméra déplace et zoome (camera.js).
+const monde = document.querySelector('#monde');
 const coucheSites = el('g', { class: 'couche-sites' });
 const coucheCables = el('g', { class: 'couche-cables' });
 const coucheEquipements = el('g', { class: 'couche-equipements' });
-svg.append(coucheSites, coucheCables, coucheEquipements);
+monde.append(coucheSites, coucheCables, coucheEquipements);
 
 // Éléments affichés, retrouvés par identifiant.
 const sitesAffiches = new Map(); // nom -> { g, fond, titre }
@@ -44,14 +47,26 @@ const cablesAffiches = new Map(); // clé -> line
 
 let carteActuelle = null;
 let empreinteActuelle = '';
-let viewBoxNormale = '0 0 100 100'; // la vue qui montre toute la carte
-let vueZoomee = false; // vrai pendant une localisation : le zoom garde la main sur le viewBox
+let boiteMonde = null; // la boîte du monde qui contient toute la carte : { x, y, largeur, hauteur }
 let enCours = false;
+
+// La caméra : glisser, molette, pincement, clavier et boutons + − ⌂ (voir camera.js).
+const camera = brancherCamera({
+  svg,
+  monde,
+  zone: document.querySelector('#zone-carte'),
+  boutons: {
+    plus: document.querySelector('#zoom-plus'),
+    moins: document.querySelector('#zoom-moins'),
+    maison: document.querySelector('#zoom-maison'),
+  },
+  lireBoite: () => boiteMonde,
+});
 let minuteurScan = null;
 
 // ---------- Géométrie ----------
 
-/** Taille et position de chaque bloc de site, et zone visible (viewBox). */
+/** Taille et position de chaque bloc de site, et boîte qui contient toute la carte. */
 function geometrie(carte) {
   const blocs = carte.sites.map((site) => {
     const colMax = Math.max(0, ...site.equipements.map((e) => Math.abs(e.position.colonne)));
@@ -76,7 +91,7 @@ function geometrie(carte) {
   const minY = Math.min(0, ...ys) - marge;
   const maxX = Math.max(PAS_H, ...xs) + marge;
   const maxY = Math.max(PAS_V, ...ys) + marge;
-  return { blocs, viewBox: `${minX} ${minY} ${maxX - minX} ${maxY - minY}` };
+  return { blocs, boite: { x: minX, y: minY, largeur: maxX - minX, hauteur: maxY - minY } };
 }
 
 // ---------- Création des éléments ----------
@@ -117,8 +132,9 @@ function creerEquipement(id) {
 /** Applique la carte à l'écran : ajoute, déplace et retire seulement ce qui a changé. */
 function appliquer(carte, diff) {
   const geo = geometrie(carte);
-  viewBoxNormale = geo.viewBox;
-  if (!vueZoomee) svg.setAttribute('viewBox', geo.viewBox); // pas pendant un zoom de localisation
+  const premiere = boiteMonde === null;
+  boiteMonde = geo.boite;
+  if (premiere) camera.ajuster(); // la caméra ne bouge plus toute seule ensuite : on garde la vue de l'utilisateur
 
   for (const nom of diff.sites.retires) {
     sitesAffiches.get(nom)?.g.remove();
@@ -332,21 +348,24 @@ async function charger() {
 
 // ---------- Localisation 3D ----------
 
-/** La carte vue par la localisation : zoom sur un site (p de 0 à 1), puis retour à la vue entière. */
+/**
+ * La carte vue par la localisation : zoom de la caméra sur un site (p de 0 à 1), puis retour
+ * à la vue que l'utilisateur avait avant.
+ */
+let etatAvantZoom = null;
 const vue2d = {
   zoomer(nomSite, p) {
     const bloc = sitesAffiches.get(nomSite)?.rect;
     if (!bloc) return;
-    vueZoomee = true;
-    const [x, y, l, h] = viewBoxNormale.split(' ').map(Number);
-    const marge = 30;
-    const cible = [bloc.x - marge, bloc.y - marge, bloc.l + 2 * marge, bloc.h + 2 * marge];
-    const vue = [x, y, l, h].map((depart, i) => depart + (cible[i] - depart) * p);
-    svg.setAttribute('viewBox', vue.join(' '));
+    etatAvantZoom ??= camera.lire();
+    const vue = camera.vue();
+    const boite = { x: bloc.x, y: bloc.y, largeur: bloc.l, hauteur: bloc.h };
+    const cible = recentrer(boite, vue, 40, camera.bornes());
+    camera.fixer(interpoler(etatAvantZoom, cible, p, vue));
   },
   reinitialiser() {
-    vueZoomee = false;
-    svg.setAttribute('viewBox', viewBoxNormale);
+    if (etatAvantZoom) camera.fixer(etatAvantZoom);
+    etatAvantZoom = null;
   },
 };
 

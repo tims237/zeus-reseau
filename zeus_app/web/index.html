@@ -14,9 +14,14 @@
   </header>
   <p id="statut" role="status" class="statut" hidden></p>
   <button id="passer-animation" type="button" hidden>Passer l’animation</button>
-  <main id="zone-carte">
+  <main id="zone-carte" tabindex="0" aria-label="Carte du réseau : flèches pour déplacer, plus et moins pour zoomer, zéro pour recentrer">
     <!-- role="group" et non "img" : un « img » cacherait les boutons des équipements. -->
-    <svg id="carte" xmlns="http://www.w3.org/2000/svg" role="group" aria-label="Carte 2D du réseau"></svg>
+    <svg id="carte" xmlns="http://www.w3.org/2000/svg" role="group" aria-label="Carte 2D du réseau"><g id="monde"></g></svg>
+    <div class="zoom" role="group" aria-label="Zoom de la carte">
+      <button id="zoom-plus" type="button" aria-label="Zoom avant">+</button>
+      <button id="zoom-moins" type="button" aria-label="Zoom arrière">−</button>
+      <button id="zoom-maison" type="button" aria-label="Recentrer la carte">⌂</button>
+    </div>
   </main>
   <aside id="panneau" role="dialog" aria-label="Fiche équipement" hidden>
     <button id="fermer-panneau" type="button">Fermer</button>
