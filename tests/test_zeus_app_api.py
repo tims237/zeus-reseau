@@ -254,3 +254,12 @@ def test_carte_positions_stables_sur_deux_appels() -> None:
         premiere = client.get("/carte").json()
         seconde = client.get("/carte").json()
     assert premiere == seconde
+
+
+def test_le_mode_est_reel_par_defaut_et_demo_seulement_pour_la_demonstration() -> None:
+    from zeus_app import demo
+
+    with TestClient(creer_api(fausse_photo)) as client:
+        assert client.get("/mode").json() == {"demo": False}
+    with TestClient(demo.app) as client:
+        assert client.get("/mode").json() == {"demo": True}

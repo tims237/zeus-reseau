@@ -258,3 +258,9 @@ body.localisation #panneau { visibility: hidden; }
 }
 .entree[data-etat="down"]::before { background: var(--down); }
 .entree[data-etat="lent"]::before { background: var(--warn); }
+
+/* Badge « démo » : toujours visible tant que le décor simulé est affiché. */
+#badge-demo {
+  position: absolute; z-index: 7; right: 72px; bottom: 16px; margin: 0; padding: 6px 12px; border-radius: 999px;
+  background: var(--warn); color: #1B232C; font-size: .78rem; font-weight: 700; box-shadow: var(--ombre);
+}

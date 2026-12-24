@@ -173,4 +173,4 @@ def _memoire_de_demo() -> Memoire:
     return memoire
 
 
-app = creer_api(_photo, racine=RACINE, intervalle_s=60, memoire=_memoire_de_demo())
+app = creer_api(_photo, racine=RACINE, intervalle_s=60, memoire=_memoire_de_demo(), demo=True)

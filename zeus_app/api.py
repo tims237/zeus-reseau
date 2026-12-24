@@ -125,12 +125,15 @@ def creer_api(
     racine: str = "rt-dc",
     intervalle_s: float = 60,
     memoire: Memoire | None = None,
+    demo: bool = False,
 ) -> FastAPI:
     """Fabrique l'API, avec la fonction qui prend une photo et l'intervalle entre deux photos.
 
     On reçoit la fonction plutôt que de l'écrire ici : les tests donnent une fausse photo,
     la vraie application donne collecter() avec la vraie sonde SNMP.
     « memoire » sert aux tests : ils peuvent donner une mémoire déjà remplie.
+    « demo » vaut True seulement pour la démonstration : la page n'ajoute ses décors animés
+    (points sur les liens, camionnettes) que dans ce cas, jamais avec de vraies données.
     """
     if memoire is None:
         memoire = Memoire(racine)
@@ -165,6 +168,11 @@ def creer_api(
             # 503 : « service indisponible », il faut réessayer plus tard
             raise HTTPException(status_code=503, detail="Pas encore de photo du réseau")
         return memoire.derniere
+
+    @app.get("/mode")
+    def lire_mode() -> dict[str, bool]:
+        """Dit si l'application tourne en démonstration (données inventées) ou non."""
+        return {"demo": demo}
 
     @app.get("/etat")
     def lire_etat() -> EtatReseau:

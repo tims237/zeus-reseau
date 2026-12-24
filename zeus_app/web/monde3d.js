@@ -549,7 +549,7 @@ export function creerMonde3d({ conteneur, couche, zone, rappels }) {
     let l = liens.get(cle);
     if (l && l.signature === signature) return;
     if (!l) {
-      l = { groupe: new THREE.Group(), signature: '' };
+      l = { groupe: new THREE.Group(), signature: '', a, b, wan, coupe };
       coucheLiens.add(l.groupe);
       liens.set(cle, l);
     }
@@ -583,6 +583,7 @@ export function creerMonde3d({ conteneur, couche, zone, rappels }) {
       bande(0.14, HAUT_PARCELLE + 0.018, liensMat.lan);
     }
     l.signature = signature;
+    Object.assign(l, { a, b, wan, coupe });
   }
 
   // ---------- Mise à jour par identifiant ----------
@@ -1299,6 +1300,7 @@ export function creerMonde3d({ conteneur, couche, zone, rappels }) {
   // ---------- Boucle de rendu à la demande ----------
   let image = 0;
   let sale = true;
+  const extensions = []; // décors ajoutés de l'extérieur (démo seulement) : { animer(ms, dt) → bool, detruire() }
   let dernierePulsation = 0;
   let dernierImage = 0;
 
@@ -1335,6 +1337,9 @@ export function creerMonde3d({ conteneur, couche, zone, rappels }) {
       desc.matHalo.opacity = 0.55 * (1 + 0.5 * Math.sin(maintenant / 160));
       sale = true;
     }
+    let extensionEnCours = false;
+    for (const ext of extensions) if (ext.animer(maintenant, dt)) extensionEnCours = true;
+    if (extensionEnCours) sale = true;
     const eclatEnCours = animerEclats(dt);
     if (eclatEnCours) sale = true;
     const pulse = pulsants();
@@ -1352,7 +1357,7 @@ export function creerMonde3d({ conteneur, couche, zone, rappels }) {
       mettreAJourEtiquettes();
     }
     const descEnCours = desc && (!desc.fini || (desc.aPort && !sansAnimation()));
-    if (vol || scan || pulse || eclatEnCours || descEnCours) image = requestAnimationFrame(boucle);
+    if (vol || scan || pulse || eclatEnCours || descEnCours || extensionEnCours) image = requestAnimationFrame(boucle);
   }
 
   document.addEventListener('visibilitychange', () => demander(), { signal });
@@ -1366,6 +1371,22 @@ export function creerMonde3d({ conteneur, couche, zone, rappels }) {
     /** Résultats de la recherche : un losange ambre sous chaque équipement de la liste. */
     surligner(ids) {
       surlignes = ids.filter((id) => equipements.has(id));
+      demander();
+    },
+    /**
+     * Branche un décor extérieur (la démonstration seulement, jamais de vraies données). Il reçoit THREE, la scène,
+     * `liens()` (les liens tracés : { a, b, wan, coupe }, a et b en x/z) et `demander()`.
+     */
+    etendre(fabrique) {
+      const ext = fabrique({
+        THREE,
+        scene,
+        hauteurSol: HAUT_PARCELLE,
+        liens: () => [...liens.values()].map(({ a, b, wan, coupe }) => ({ a, b, wan, coupe })),
+        demander,
+        sansAnimation,
+      });
+      extensions.push(ext);
       demander();
     },
     /** Relit les couleurs du thème (après un changement manuel clair/sombre). */
@@ -1441,6 +1462,7 @@ export function creerMonde3d({ conteneur, couche, zone, rappels }) {
     }),
     detruire() {
       finDescente();
+      for (const ext of extensions) ext.detruire();
       arret.abort();
       if (image) cancelAnimationFrame(image);
       grille?.geometry.dispose();

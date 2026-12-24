@@ -553,5 +553,21 @@ brancherDock({
 });
 brancherTheme(document.querySelector('#theme'), () => monde3d?.rafraichirPalette());
 
+// Mode démonstration : décor animé (points sur les liens, camionnettes) AVANT tout inventé, donc jamais
+// avec de vraies données. Le serveur dit explicitement s'il est en démo (/mode) ; le badge reste visible.
+async function brancherDemo() {
+  if (!monde3d) return;
+  try {
+    const reponse = await fetch('/mode', { cache: 'no-store' });
+    if (!reponse.ok || (await reponse.json()).demo !== true) return;
+    const { fabriqueDemo } = await import('./demo3d.js');
+    monde3d.etendre(fabriqueDemo);
+    document.querySelector('#badge-demo').hidden = false;
+  } catch {
+    // pas de /mode ou démo indisponible : rien n'est ajouté
+  }
+}
+void brancherDemo();
+
 void charger();
 window.setInterval(() => void charger(), INTERVALLE_MS);

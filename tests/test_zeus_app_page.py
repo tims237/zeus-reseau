@@ -268,3 +268,18 @@ if (ids('') !== '' || ids('zzz') !== '') throw new Error('vide');
         check=False,
     )
     assert resultat.returncode == 0, resultat.stderr
+
+
+def test_le_decor_anime_n_existe_que_dans_la_demo() -> None:
+    # Points sur les liens et camionnettes : inventés, donc jamais avec de vraies données.
+    web = {f.name: f.read_text(encoding="utf-8") for f in DOSSIER_WEB.glob("*.js")}
+    importeurs = [nom for nom, texte in web.items() if "demo3d.js" in texte]
+    assert importeurs == ["carte.js"]  # seul carte.js le charge...
+    carte = web["carte.js"]
+    garde = carte.split("import('./demo3d.js')")[0]
+    assert "/mode" in garde.split("async function brancherDemo")[1]  # ...après avoir lu /mode
+    assert ".demo !== true" in garde  # et seulement si le serveur dit « demo : true »
+    html = (DOSSIER_WEB / "index.html").read_text(encoding="utf-8")
+    assert 'id="badge-demo"' in html
+    assert "DÉMO" in html  # le libellé affiché en permanence
+    assert "badge-demo').hidden = false" in carte  # montré dès que le décor est branché
