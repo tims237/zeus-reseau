@@ -19,7 +19,7 @@
   color: var(--ink); background: var(--bg);
 }
 @media (prefers-color-scheme: dark) {
-  :root {
+  :root:not([data-theme="light"]) {
     --bg: #0E1620; --plot: #1C2935; --ink: #E5ECF2; --ink-2: #93A1AE; --line: #2A3745;
     --brand: #5D84FF; --ok: #2DBA80; --warn: #F0A63A; --down: #F0585D;
     --verre: rgb(28 41 53 / 78%); --ombre: 0 8px 24px rgb(0 0 0 / 40%);
@@ -27,6 +27,15 @@
     --wan: #283746; --wan-edge: #344557;
   }
 }
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #0E1620; --plot: #1C2935; --ink: #E5ECF2; --ink-2: #93A1AE; --line: #2A3745;
+  --brand: #5D84FF; --ok: #2DBA80; --warn: #F0A63A; --down: #F0585D;
+  --verre: rgb(28 41 53 / 78%); --ombre: 0 8px 24px rgb(0 0 0 / 40%);
+  --ground: #152029; --plot-edge: #2C3B4A; --roof: #3F66E0; --wall: #2A3949;
+  --wan: #283746; --wan-edge: #344557;
+}
+:root[data-theme="light"] { color-scheme: light; }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
 body { margin: 0; height: 100vh; display: flex; flex-direction: column; overflow: hidden; }
@@ -35,6 +44,7 @@ button, select { font: inherit; color: inherit; }
 
 /* Barre du haut : logo, indicateur en direct, heure de la photo. */
 .barre {
+  position: relative; z-index: 5; /* la liste de recherche passe au-dessus de la carte */
   display: flex; align-items: center; gap: 20px; padding: 10px 24px; min-height: 56px;
   background: var(--verre); border-bottom: 1px solid var(--line); backdrop-filter: blur(10px);
 }
@@ -118,7 +128,7 @@ h1 { margin: 0; font-size: 1.15rem; font-weight: 700; letter-spacing: -.01em; }
   background: var(--verre); box-shadow: var(--ombre); backdrop-filter: blur(10px); font-size: .85rem;
 }
 #retour-reseau { left: 16px; top: 16px; cursor: pointer; font-weight: 600; }
-#reglage-vitesse { left: 16px; bottom: 16px; display: flex; align-items: center; gap: 8px; }
+#reglage-vitesse { left: 390px; bottom: 16px; display: flex; align-items: center; gap: 8px; }
 #reglage-vitesse select { border: 0; background: transparent; }
 
 /* Blocs de sites, équipements, câbles : couleurs prises dans la palette. */
@@ -147,7 +157,7 @@ h1 { margin: 0; font-size: 1.15rem; font-weight: 700; letter-spacing: -.01em; }
 
 /* La fiche : panneau latéral en verre, à droite. */
 #panneau {
-  position: fixed; z-index: 3; top: 12px; right: 12px; bottom: 12px; width: 380px; padding: 22px;
+  position: fixed; z-index: 6; top: 12px; right: 12px; bottom: 12px; width: 380px; padding: 22px;
   overflow: auto; border: 1px solid var(--line); border-radius: 16px;
   background: var(--verre); box-shadow: var(--ombre); backdrop-filter: blur(14px);
 }
@@ -208,3 +218,43 @@ body.localisation #panneau { visibility: hidden; }
 #fil-liste li + li::before { content: ">"; margin-right: 4px; opacity: .6; }
 #fil-liste li[aria-current] { color: var(--ink); font-weight: 600; }
 #fil-legende { margin: 2px 0 0; font-size: .78rem; color: var(--ink-2); }
+
+/* Recherche (barre du haut). */
+#recherche { position: relative; flex: 0 1 340px; }
+#champ-recherche {
+  width: 100%; padding: 7px 14px; border: 1px solid var(--line); border-radius: 999px;
+  background: var(--plot); color: var(--ink); font-size: .85rem;
+}
+#resultats {
+  position: absolute; z-index: 6; left: 0; right: 0; top: calc(100% + 6px); margin: 0; padding: 6px; list-style: none;
+  border: 1px solid var(--line); border-radius: 14px; background: var(--plot); box-shadow: var(--ombre);
+}
+#resultats .resultat, .entree {
+  width: 100%; padding: 7px 10px; border: 0; border-radius: 8px; background: transparent; text-align: left; cursor: pointer; font-size: .85rem;
+}
+#resultats .resultat:hover, .entree:hover { background: var(--bg); }
+.aucun { padding: 7px 10px; color: var(--ink-2); font-size: .85rem; }
+#theme {
+  padding: 6px 12px; border: 1px solid var(--line); border-radius: 999px; background: var(--plot); cursor: pointer; font-size: .8rem;
+}
+
+/* Dock en bas à gauche et son volet. */
+#dock {
+  position: absolute; z-index: 1; left: 16px; bottom: 16px; display: flex; gap: 6px; padding: 5px;
+  border: 1px solid var(--line); border-radius: 999px; background: var(--verre); box-shadow: var(--ombre); backdrop-filter: blur(10px);
+}
+#dock button { padding: 6px 14px; border: 0; border-radius: 999px; background: transparent; cursor: pointer; font-size: .85rem; font-weight: 600; }
+#dock button[aria-pressed="true"] { background: var(--brand); color: #fff; }
+#dock button:disabled { opacity: .45; cursor: not-allowed; font-weight: 400; }
+#dock-panneau {
+  position: absolute; z-index: 1; left: 16px; bottom: 66px; width: 360px; max-height: 50%; overflow: auto; padding: 14px;
+  border: 1px solid var(--line); border-radius: 16px; background: var(--verre); box-shadow: var(--ombre); backdrop-filter: blur(14px);
+}
+#dock-panneau h2 { margin: 0 0 8px; font-size: 1rem; }
+#dock-liste { margin: 0; padding: 0; list-style: none; }
+.fermer-dock { float: right; padding: 4px 10px; border: 1px solid var(--line); border-radius: 999px; background: var(--plot); cursor: pointer; font-size: .8rem; }
+.entree[data-etat="down"]::before, .entree[data-etat="lent"]::before, .entree[data-etat="ok"]::before {
+  content: ""; display: inline-block; width: 9px; height: 9px; margin-right: 8px; border-radius: 50%; background: var(--ok);
+}
+.entree[data-etat="down"]::before { background: var(--down); }
+.entree[data-etat="lent"]::before { background: var(--warn); }

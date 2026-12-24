@@ -350,6 +350,8 @@ export function creerMonde3d({ conteneur, couche, zone, rappels }) {
   }
   const marqueSurvol = creerMarque();
   const marqueSelection = creerMarque();
+  const marquesRecherche = []; // losanges ambre sous les résultats de la recherche (réserve réutilisée)
+  let surlignes = [];
 
   let aBouge = false; // l'utilisateur a déplacé la vue : on ne recadre plus tout seul
   let siteFocus = null;
@@ -1263,6 +1265,8 @@ export function creerMonde3d({ conteneur, couche, zone, rappels }) {
     rectangles.length = 0;
     placerMarque(marqueSurvol, survol && survol !== selection ? survol : null, P.brand, 0.1);
     placerMarque(marqueSelection, selection, P.brand, 0.22);
+    while (marquesRecherche.length < surlignes.length) marquesRecherche.push(creerMarque());
+    marquesRecherche.forEach((m, i) => placerMarque(m, surlignes[i] ?? null, P.warn, 0.35));
     // Pastilles : toujours là, un anneau pulse (CSS) si l'équipement est lent ou en panne.
     for (const e of equipements.values()) {
       const f = formeDuType(e.type);
@@ -1359,6 +1363,13 @@ export function creerMonde3d({ conteneur, couche, zone, rappels }) {
 
   const api = {
     mettreAJour,
+    /** Résultats de la recherche : un losange ambre sous chaque équipement de la liste. */
+    surligner(ids) {
+      surlignes = ids.filter((id) => equipements.has(id));
+      demander();
+    },
+    /** Relit les couleurs du thème (après un changement manuel clair/sombre). */
+    rafraichirPalette: () => appliquerPalette(),
     focaliser,
     retourReseau,
     siteFocus: () => siteFocus,

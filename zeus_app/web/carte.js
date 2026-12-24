@@ -4,6 +4,8 @@
 import { brancherCamera, interpoler, recentrer } from './camera.js';
 import { cleCable, comparerCartes } from './comparaison.js';
 import { choisirIncident } from './etapes.js';
+import { brancherDock, brancherRecherche, brancherTheme } from './outils.js';
+import { chercher } from './recherche.js';
 import { ecrireVitesse, lireVitesse } from './vitesse.js';
 
 const SVG = 'http://www.w3.org/2000/svg';
@@ -510,6 +512,46 @@ document.addEventListener('keydown', (evenement) => {
   if (!panneau.hidden) fermerPanneau();
   else if (monde3d?.siteFocus()) monde3d.retourReseau(); // Échap : fiche d'abord, puis retour au réseau
 });
+
+// ---------- Recherche, dock Journal / Sites, thème ----------
+
+let ips = {}; // id -> IP, lue dans /equipements quand on se met à chercher
+async function chargerIps() {
+  try {
+    const reponse = await fetch('/equipements', { cache: 'no-store' });
+    if (reponse.ok) ips = Object.fromEntries((await reponse.json()).map((e) => [e.id, e.ip]));
+  } catch {
+    // sans les IP, on cherche quand même par nom, type et site
+  }
+}
+const siteDe = (id) => carteActuelle?.sites.find((s) => s.equipements.some((e) => e.id === id))?.nom ?? null;
+const actionsOutils = {
+  /** Va voir un équipement : vol vers son site (carte 3D) puis fiche. */
+  equipement(id, site = siteDe(id)) {
+    if (site) monde3d?.focaliser(site);
+    void ouvrirFiche(id);
+  },
+  site: (nom) => monde3d?.focaliser(nom),
+  surligner: (ids) => monde3d?.surligner(ids),
+};
+const donneesOutils = () => ({ carte: carteActuelle, ips });
+document.querySelector('#champ-recherche').addEventListener('focus', () => void chargerIps(), { once: true });
+brancherRecherche({
+  champ: document.querySelector('#champ-recherche'),
+  liste: document.querySelector('#resultats'),
+  chercher,
+  donnees: donneesOutils,
+  actions: actionsOutils,
+});
+brancherDock({
+  dock: document.querySelector('#dock'),
+  panneau: document.querySelector('#dock-panneau'),
+  titre: document.querySelector('#dock-titre'),
+  liste: document.querySelector('#dock-liste'),
+  donnees: donneesOutils,
+  actions: actionsOutils,
+});
+brancherTheme(document.querySelector('#theme'), () => monde3d?.rafraichirPalette());
 
 void charger();
 window.setInterval(() => void charger(), INTERVALLE_MS);

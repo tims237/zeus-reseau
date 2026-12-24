@@ -154,7 +154,8 @@ def test_la_page_a_la_carte_3d_et_garde_la_carte_svg_en_secours() -> None:
 def test_le_decor_3d_a_sa_palette_claire_et_sombre_et_ses_pastilles() -> None:
     css = (DOSSIER_WEB / "style.css").read_text(encoding="utf-8")
     for variable in ["--ground", "--plot-edge", "--roof", "--wall", "--wan", "--wan-edge"]:
-        assert css.count(f"{variable}:") == 2, variable  # une fois en clair, une fois en sombre
+        # clair, sombre automatique, sombre choisi à la main
+        assert css.count(f"{variable}:") == 3, variable
     assert ".pastille" in css
 
 
@@ -219,6 +220,45 @@ const e = etapesDescente(complet, port);
 if (filAriane('rt-lil', e, 0).join('>') !== 'Réseau>Site LIL') throw new Error('fil initial');
 const final = filAriane('rt-lil', e, dureeTotale(e)).join('>');
 if (final !== 'Réseau>Site LIL>Étage 1>Baie B01>rt-lil') throw new Error('fil final');
+"""
+    resultat = subprocess.run(
+        [node, "--input-type=module", "-e", script],
+        cwd=DOSSIER_WEB.parents[1],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert resultat.returncode == 0, resultat.stderr
+
+
+def test_la_page_a_recherche_dock_et_theme_manuel() -> None:
+    html = (DOSSIER_WEB / "index.html").read_text(encoding="utf-8")
+    for identifiant in ["champ-recherche", "dock", "theme", "dock-panneau"]:
+        assert f'id="{identifiant}"' in html
+    assert "disabled" in html.split('id="dock"')[1].split("</div>")[0]  # Conseiller grisé
+    css = (DOSSIER_WEB / "style.css").read_text(encoding="utf-8")
+    assert 'data-theme="dark"' in css
+    assert 'data-theme="light"' in css
+
+
+def test_la_recherche_trouve_par_nom_ip_et_site() -> None:
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("node n'est pas installé")
+    script = """
+import { chercher } from './zeus_app/web/recherche.js';
+const carte = { sites: [
+  { nom: 'LIL', equipements: [
+    { id: 'rt-lil', type: 'routeur' }, { id: 'sw-lil', type: 'switch' }] },
+  { nom: 'PAR', equipements: [{ id: 'rt-par', type: 'routeur' }] },
+] };
+const ips = { 'rt-lil': '10.0.0.4' };
+const ids = (q) => chercher(q, carte, ips).equipements.map((e) => e.id).join(',');
+if (ids('10.0.0.4') !== 'rt-lil') throw new Error('ip');
+if (ids('ROUTEUR') !== 'rt-lil,rt-par') throw new Error('type');
+if (ids('lil') !== 'rt-lil,sw-lil') throw new Error('site et nom');
+if (chercher('par', carte, ips).sites.join() !== 'PAR') throw new Error('site');
+if (ids('') !== '' || ids('zzz') !== '') throw new Error('vide');
 """
     resultat = subprocess.run(
         [node, "--input-type=module", "-e", script],

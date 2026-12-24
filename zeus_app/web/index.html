@@ -18,7 +18,13 @@
       </svg>
       <h1>ZeusRéseau</h1>
     </div>
+    <div id="recherche">
+      <input id="champ-recherche" type="search" autocomplete="off" role="combobox" aria-expanded="false"
+             aria-controls="resultats" aria-label="Rechercher un équipement, une IP ou un site" placeholder="Rechercher : équipement, IP, site…">
+      <ul id="resultats" role="listbox" hidden></ul>
+    </div>
     <p id="direct" class="direct" data-etat="attente"><span class="point" aria-hidden="true"></span><span id="direct-texte">En attente</span></p>
+    <button id="theme" type="button">Thème : auto</button>
     <p id="horodatage">En attente de la carte…</p>
   </header>
   <section class="compteurs" aria-label="Résumé du réseau">
@@ -42,6 +48,17 @@
       <p id="fil-legende" aria-live="polite"></p>
     </nav>
     <button id="retour-reseau" type="button" hidden>← Retour au réseau</button>
+    <!-- Dock en bas à gauche : Journal et Sites ; le Conseiller IA viendra en phase 4. -->
+    <div id="dock" role="toolbar" aria-label="Outils de la carte">
+      <button type="button" data-vue="journal" aria-pressed="false">Journal</button>
+      <button type="button" data-vue="sites" aria-pressed="false">Sites</button>
+      <button type="button" disabled title="Conseiller IA : prévu en phase 4">Conseiller (phase 4)</button>
+    </div>
+    <section id="dock-panneau" aria-label="Volet du dock" hidden>
+      <button type="button" class="fermer-dock">Fermer</button>
+      <h2 id="dock-titre"></h2>
+      <ul id="dock-liste"></ul>
+    </section>
     <label id="reglage-vitesse" hidden>Vitesse
       <select id="vitesse-carte">
         <option value="0.5">Lent ×0,5</option>
