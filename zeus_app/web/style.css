@@ -12,6 +12,9 @@
   --bg: #E6ECF1; --plot: #F6F8FA; --ink: #17212B; --ink-2: #56636F; --line: #D3DBE3;
   --brand: #2F5BEA; --ok: #1C9E69; --warn: #E0901A; --down: #E5484D; --off: #8A96A3;
   --verre: rgb(246 248 250 / 78%); --ombre: 0 8px 24px rgb(23 33 43 / 12%);
+  /* Décor de la carte 3D (plateau, parcelles, bâtiments, routes WAN) : couleurs du prototype. */
+  --ground: #D8E0E7; --plot-edge: #C3CDD7; --roof: #3D6BF0; --wall: #E8EDF3;
+  --wan: #C0CAD4; --wan-edge: #A9B5C1;
   font-family: Sora, -apple-system, "Segoe UI", system-ui, sans-serif;
   color: var(--ink); background: var(--bg);
 }
@@ -20,6 +23,8 @@
     --bg: #0E1620; --plot: #1C2935; --ink: #E5ECF2; --ink-2: #93A1AE; --line: #2A3745;
     --brand: #5D84FF; --ok: #2DBA80; --warn: #F0A63A; --down: #F0585D;
     --verre: rgb(28 41 53 / 78%); --ombre: 0 8px 24px rgb(0 0 0 / 40%);
+    --ground: #152029; --plot-edge: #2C3B4A; --roof: #3F66E0; --wall: #2A3949;
+    --wan: #283746; --wan-edge: #344557;
   }
 }
 * { box-sizing: border-box; }
@@ -77,7 +82,25 @@ h1 { margin: 0; font-size: 1.15rem; font-weight: 700; letter-spacing: -.01em; }
 .zoom button:hover { background: var(--bg); }
 
 /* La carte 3D : canvas plein cadre, étiquettes (boutons) posées dessus par monde3d.js. */
-#scene-monde { position: absolute; inset: 0; }
+#scene-monde { position: absolute; inset: 0; background: var(--bg); border-radius: inherit; overflow: hidden; }
+/* Pastille d'état au-dessus d'un équipement : un anneau pulse si l'équipement est lent ou en panne. */
+.pastille {
+  position: absolute; left: 0; top: 0; width: 13px; height: 13px; margin: -6.5px 0 0 -6.5px; pointer-events: none;
+  border-radius: 50%; background: var(--ok); border: 2px solid var(--plot); --couleur: var(--ok);
+}
+.pastille[data-etat="lent"] { background: var(--warn); --couleur: var(--warn); }
+.pastille[data-etat="down"] { background: var(--down); --couleur: var(--down); }
+.pastille[data-etat="lent"]::after, .pastille[data-etat="down"]::after {
+  content: ""; position: absolute; inset: -4px; border-radius: 50%; border: 2px solid var(--couleur);
+  animation: onde 1.2s ease-out infinite;
+}
+@keyframes onde { from { transform: scale(.7); opacity: 1; } to { transform: scale(2.6); opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .pastille::after { animation: none !important; } }
+.etiquette-site::before {
+  content: ""; display: inline-block; width: 8px; height: 8px; margin-right: 7px; border-radius: 50%; background: var(--ok);
+}
+.etiquette-site[data-etat="lent"]::before { background: var(--warn); }
+.etiquette-site[data-etat="down"]::before { background: var(--down); }
 #scene-monde canvas { display: block; width: 100%; height: 100%; touch-action: none; cursor: grab; }
 #scene-monde canvas.deplacement { cursor: grabbing; }
 #etiquettes3d { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }

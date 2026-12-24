@@ -1,9 +1,15 @@
-// La carte du réseau en 3D isométrique : une seule scène Three.js.
-// Un site = une parcelle au sol + un bâtiment ; un équipement = une forme posée dans la parcelle ;
-// un câble = un tube. La caméra (orthographique, angle isométrique) glisse du réseau vers un site.
+// La carte du réseau en 3D isométrique, « mode jeu » : une seule scène Three.js.
+// Décor repris du prototype « supervision » : grand plateau quadrillé, parcelles en dalles, bâtiments
+// (murs, porte de quai, toit coloré selon l'état), équipements « jouets » à trois teintes fixes,
+// routes WAN en bande épaisse, pastilles d'état. La caméra est orthographique, angle isométrique.
 //
-// Rendu à la demande : la boucle ne tourne que pendant une animation (vol de caméra, scan
-// d'arrivée, pulsation d'une panne) ou après un changement ; elle s'arrête si l'onglet est caché.
+// Honnêteté des données : tout ce qui est dessiné vient de /carte (sites, équipements, états, câbles).
+// Il n'y a volontairement ni point qui circule sur les liens ni camionnette de technicien : l'API
+// n'a aucune donnée de trafic ni d'intervention, on ne montre donc rien qui puisse le laisser croire.
+// Les étages en verre du bâtiment (au clic sur un site) sont une MAQUETTE, pas une donnée.
+//
+// Rendu à la demande : la boucle ne tourne que pendant une animation (vol de caméra, scan d'arrivée,
+// toit qui se soulève, pulsation d'une panne) ; elle s'arrête si l'onglet est caché.
 // Sécurité : les noms venus de l'API n'entrent dans la page que par textContent et setAttribute.
 import * as THREE from './vendor/three.module.min.js';
 import { cleCable } from './comparaison.js';
@@ -31,8 +37,30 @@ const HAUTEUR_MONDE = 3.6; // pour cadrer : les bâtiments les plus hauts
 const SEUIL_CLIC_PX = 6;
 const PAS_PAN_CLAVIER_PX = 60;
 const INTERVALLE_PULSATION_MS = 40;
+const MARGE_PLATEAU = 3; // le plateau dépasse des parcelles de 3 unités
+const EPAISSEUR_PLATEAU = 0.7;
+const HAUT_PARCELLE = 0.3;
+const SOULEVEMENT_TOIT = 2.6;
+const DUREE_ECLAT_S = 0.8;
+const NOMBRE_ETAGES_MAQUETTE = 3;
+const GRIS_PANNE = '#8E99A5';
 
 const sansAnimation = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+const borne01 = (p) => Math.min(1, Math.max(0, p));
+/** Apparition avec un petit rebond : monte à 1, dépasse un peu, revient. */
+const rebond = (p) => {
+  const x = borne01(p);
+  return 1 - (1 - x) ** 3 + Math.sin(x * Math.PI) * 0.12;
+};
+
+/** Éclaircit ou assombrit une couleur « #RRGGBB » (comme `shade` du prototype). */
+function shade(hex, f) {
+  const h = String(hex).replace('#', '').trim();
+  if (h.length !== 6) return hex;
+  const n = parseInt(h, 16);
+  const c = (v) => Math.max(0, Math.min(255, Math.round(v * f)));
+  return `rgb(${c(n >> 16)},${c((n >> 8) & 255)},${c(n & 255)})`;
+}
 
 /**
  * Crée la carte 3D dans `conteneur` (un élément vide) ; les étiquettes vont dans `couche`.
@@ -53,60 +81,151 @@ export function creerMonde3d({ conteneur, couche, zone, rappels }) {
 
   const arret = new AbortController();
   const { signal } = arret;
-
-  // ---------- Scène, lumières, matières ----------
-  const scene = new THREE.Scene();
-  scene.add(new THREE.AmbientLight(0xffffff, 1.5));
-  const soleil = new THREE.DirectionalLight(0xffffff, 1.1);
-  soleil.position.set(-6, 14, 9);
-  scene.add(soleil);
-
-  const matParcelle = new THREE.MeshLambertMaterial();
-  const matBordure = new THREE.LineBasicMaterial();
-  const matMur = new THREE.MeshLambertMaterial();
-  const matCable = new THREE.MeshBasicMaterial({ transparent: true });
-  const matPoteau = new THREE.MeshBasicMaterial();
-  const matToit = {
-    ok: new THREE.MeshLambertMaterial({ transparent: true }),
-    lent: new THREE.MeshLambertMaterial({ transparent: true }),
-    down: new THREE.MeshLambertMaterial({ transparent: true }),
+  const aLiberer = []; // géométries, matières et textures à libérer à la fermeture
+  const suivre = (objet) => {
+    aLiberer.push(objet);
+    return objet;
   };
-  const matHalo = {
-    ok: new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.9, side: THREE.DoubleSide }),
-    lent: new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.9, side: THREE.DoubleSide }),
-    down: new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.9, side: THREE.DoubleSide }),
+
+  // ---------- Scène et matières « jouet » ----------
+  const scene = new THREE.Scene(); // pas de lumière : chaque face a sa teinte fixe, comme `prism` du prototype
+  const P = {}; // la palette lue dans les variables CSS
+  const colorations = []; // { jouet, couleur() } : ce qu'il faut recolorer quand le thème change
+
+  /** Trois matières (dessus, côté gauche +z, côté droit +x) pour un volume à teintes fixes. */
+  function creerJouet(facteurs = [1.12, 0.86, 0.66], transparent = false) {
+    const m = () => suivre(new THREE.MeshBasicMaterial({ transparent }));
+    const haut = m();
+    const gauche = m();
+    const droite = m();
+    return {
+      haut,
+      gauche,
+      droite,
+      faces: [droite, droite, haut, haut, gauche, gauche], // ordre de BoxGeometry : +x -x +y -y +z -z
+      cyl: [gauche, haut, droite], // ordre de CylinderGeometry : flanc, dessus, dessous
+      colorer(hex) {
+        haut.color.set(shade(hex, facteurs[0]));
+        gauche.color.set(shade(hex, facteurs[1]));
+        droite.color.set(shade(hex, facteurs[2]));
+      },
+      opacite(o) {
+        for (const x of [haut, gauche, droite]) x.opacity = o;
+      },
+      profondeur(ecrire) {
+        for (const x of [haut, gauche, droite]) x.depthWrite = ecrire;
+      },
+    };
+  }
+  /** Un jouet recoloré à chaque changement de thème. */
+  function jouetThematique(facteurs, couleur, transparent = false) {
+    const jouet = creerJouet(facteurs, transparent);
+    colorations.push({ jouet, couleur });
+    if (P.ground) jouet.colorer(couleur());
+    return jouet;
+  }
+
+  const jouetPlateau = jouetThematique([1, 0.88, 0.78], () => P.ground);
+  const jouetParcelle = jouetThematique([1, 0.86, 0.76], () => P.plot);
+  const jouetToit = {
+    ok: jouetThematique([1, 0.8, 0.68], () => P.roof, true),
+    lent: jouetThematique([1, 0.8, 0.68], () => P.warn, true),
+    down: jouetThematique([1, 0.8, 0.68], () => P.down, true),
   };
-  const matType = Object.fromEntries(
-    Object.entries(COULEUR_TYPE).map(([type, c]) => [type, new THREE.MeshLambertMaterial({ color: c })]),
+  const jouetType = Object.fromEntries(
+    Object.entries(COULEUR_TYPE).map(([type, c]) => {
+      const j = creerJouet();
+      j.colorer(c);
+      return [type, j];
+    }),
   );
-  /** Relit les variables CSS (thème clair ou sombre) et recolore les matières partagées. */
+  const jouetPanne = creerJouet();
+  jouetPanne.colorer(GRIS_PANNE);
+
+  const matBordure = suivre(new THREE.LineBasicMaterial());
+  const matGrille = suivre(new THREE.LineBasicMaterial({ transparent: true, opacity: 0.1 }));
+  const matPorte = suivre(new THREE.MeshBasicMaterial({ transparent: true }));
+  const matPoteau = suivre(new THREE.MeshBasicMaterial());
+  const matRainure = suivre(new THREE.MeshBasicMaterial({ color: '#FFFFFF', transparent: true, opacity: 0.4 }));
+  const matVoyant = suivre(new THREE.MeshBasicMaterial({ color: '#FFFFFF', transparent: true, opacity: 0.7 }));
+  const matLentille = suivre(new THREE.MeshBasicMaterial({ color: '#1B232C' }));
+  const matVerre = suivre(new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.3, depthWrite: false }));
+  const matVerreContour = suivre(new THREE.LineBasicMaterial({ transparent: true, opacity: 0.8 }));
+  const matPick = suivre(new THREE.MeshBasicMaterial({ visible: false }));
+  // Liens : route WAN (bord + bande), trait LAN, trait bleu au centre d'une route, pointillé rouge si coupé.
+  const liensMat = {
+    routeBord: suivre(new THREE.MeshBasicMaterial({ transparent: true })),
+    route: suivre(new THREE.MeshBasicMaterial({ transparent: true })),
+    ok: suivre(new THREE.MeshBasicMaterial({ transparent: true })),
+    lan: suivre(new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.6 })),
+    coupe: suivre(new THREE.MeshBasicMaterial({ transparent: true })),
+  };
+  const opaciteDeBase = { routeBord: 1, route: 1, ok: 1, lan: 0.6, coupe: 1 };
+  const reglerOpaciteLiens = (p) => {
+    for (const [nom, m] of Object.entries(liensMat)) m.opacity = opaciteDeBase[nom] * p;
+  };
+
+  /** Relit les variables CSS (thème clair ou sombre) et recolore tout ce qui en dépend. */
   function appliquerPalette() {
     const style = getComputedStyle(document.documentElement);
-    const c = (nom) => new THREE.Color(style.getPropertyValue(nom).trim() || '#888888');
-    const plot = c('--plot');
-    const line = c('--line');
-    matParcelle.color.copy(plot).lerp(line, 0.25);
-    matBordure.color.copy(line).lerp(c('--ink-2'), 0.3);
-    matMur.color.copy(plot).lerp(line, 0.7);
-    matCable.color.copy(c('--ink-2'));
-    matPoteau.color.copy(c('--ink-2'));
-    matToit.ok.color.copy(c('--brand'));
-    matToit.lent.color.copy(c('--warn'));
-    matToit.down.color.copy(c('--down'));
-    matHalo.ok.color.copy(c('--ok'));
-    matHalo.lent.color.copy(c('--warn'));
-    matHalo.down.color.copy(c('--down'));
+    for (const nom of [
+      'bg', 'ground', 'plot', 'plot-edge', 'ink', 'ink-2', 'line', 'brand',
+      'ok', 'warn', 'down', 'off', 'roof', 'wall', 'wan', 'wan-edge',
+    ]) {
+      P[nom] = style.getPropertyValue(`--${nom}`).trim() || '#888888';
+    }
+    for (const { jouet, couleur } of colorations) jouet.colorer(couleur());
+    matBordure.color.set(P['plot-edge']);
+    matGrille.color.set(P.ink);
+    matPorte.color.set(shade(P.wall, 0.62));
+    matPoteau.color.set(P['ink-2']);
+    matVerre.color.set(P.brand);
+    matVerreContour.color.set(P.brand);
+    liensMat.routeBord.color.set(P['wan-edge']);
+    liensMat.route.color.set(P.wan);
+    liensMat.ok.color.set(P.brand);
+    liensMat.lan.color.set(P.brand);
+    liensMat.coupe.color.set(P.down);
     demander();
   }
 
-  const geoParcelle = new THREE.BoxGeometry(TAILLE_PARCELLE, 0.3, TAILLE_PARCELLE).translate(0, 0.15, 0);
-  const geoBordure = new THREE.EdgesGeometry(geoParcelle);
-  const geoMur = new THREE.BoxGeometry(BATIMENT.cote, 1, BATIMENT.cote).translate(0, 0.5, 0);
-  const geoToit = new THREE.BoxGeometry(BATIMENT.cote + 0.3, 0.25, BATIMENT.cote + 0.3);
-  const geoHalo = new THREE.RingGeometry(0.75, 0.95, 40).rotateX(-Math.PI / 2);
-  const geoPoteau = new THREE.CylinderGeometry(0.04, 0.04, 1, 8).translate(0, 0.5, 0);
-  const geoBoite = new THREE.BoxGeometry(1, 1, 1);
-  const geoDisque = new THREE.CylinderGeometry(0.5, 0.5, 1, 28);
+  // Géométries partagées (un seul exemplaire chacune, mises à l'échelle par les maillages).
+  const geoBoite = suivre(new THREE.BoxGeometry(1, 1, 1));
+  const geoDisque = suivre(new THREE.CylinderGeometry(0.5, 0.5, 1, 28));
+  const geoParcelle = suivre(new THREE.BoxGeometry(TAILLE_PARCELLE, HAUT_PARCELLE, TAILLE_PARCELLE).translate(0, HAUT_PARCELLE / 2, 0));
+  const geoMur = suivre(new THREE.BoxGeometry(BATIMENT.cote, 1, BATIMENT.cote).translate(0, 0.5, 0));
+  const geoToit = suivre(new THREE.BoxGeometry(BATIMENT.cote + 0.3, 0.2, BATIMENT.cote + 0.3));
+  const geoEtage = suivre(new THREE.BoxGeometry(BATIMENT.cote, 0.06, BATIMENT.cote));
+  const geoEtageContour = suivre(new THREE.EdgesGeometry(geoEtage));
+  const geoPorte = suivre(new THREE.BoxGeometry(0.9, 1.0, 0.03));
+  const geoPoteau = suivre(new THREE.CylinderGeometry(0.04, 0.04, 1, 8).translate(0, 0.5, 0));
+  const geoAntenne = suivre(new THREE.CylinderGeometry(0.03, 0.03, 0.5, 8).translate(0, 0.25, 0));
+  const geoPlan = suivre(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2));
+  const geoContourParcelle = suivre(
+    new THREE.BufferGeometry().setFromPoints(
+      [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([a, b]) => new THREE.Vector3((a * TAILLE_PARCELLE) / 2, HAUT_PARCELLE + 0.004, (b * TAILLE_PARCELLE) / 2)),
+    ),
+  );
+  const geoContourMarque = suivre(
+    new THREE.BufferGeometry().setFromPoints([[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([a, b]) => new THREE.Vector3(a / 2, 0, b / 2))),
+  );
+
+  // Ombre portée douce : un dégradé radial noir transparent, posé sous chaque équipement.
+  const texOmbre = (() => {
+    const c = document.createElement('canvas');
+    c.width = 64;
+    c.height = 64;
+    const g = c.getContext('2d');
+    const degrade = g.createRadialGradient(32, 32, 2, 32, 32, 31);
+    degrade.addColorStop(0, 'rgba(0,0,0,.34)');
+    degrade.addColorStop(1, 'rgba(0,0,0,0)');
+    g.fillStyle = degrade;
+    g.fillRect(0, 0, 64, 64);
+    return suivre(new THREE.CanvasTexture(c));
+  })();
+  const matOmbre = suivre(
+    new THREE.MeshBasicMaterial({ map: texOmbre, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 }),
+  );
 
   // ---------- Caméra isométrique ----------
   const dir = new THREE.Vector3(...Object.values(directionIso()));
@@ -130,18 +249,24 @@ export function creerMonde3d({ conteneur, couche, zone, rappels }) {
     camera.updateMatrixWorld();
   }
 
-  /** Cadre tout le réseau : renvoie l'état de caméra « vue d'ensemble ». */
+  /** Cadre tout le réseau (plateau compris) : renvoie l'état de caméra « vue d'ensemble ». */
   function vueEnsemble() {
-    const cible = new THREE.Vector3((boite.minX + boite.maxX) / 2, 0.6, (boite.minZ + boite.maxZ) / 2);
+    const b = {
+      minX: boite.minX - MARGE_PLATEAU,
+      maxX: boite.maxX + MARGE_PLATEAU,
+      minZ: boite.minZ - MARGE_PLATEAU,
+      maxZ: boite.maxZ + MARGE_PLATEAU,
+    };
+    const cible = new THREE.Vector3((b.minX + b.maxX) / 2, 0.6, (b.minZ + b.maxZ) / 2);
     const test = new THREE.OrthographicCamera(-1, 1, 1, -1, -300, 300);
     test.position.copy(cible).addScaledVector(dir, 80);
     test.lookAt(cible);
     test.updateMatrixWorld();
     const inverse = test.matrixWorldInverse;
     let [minX, maxX, minY, maxY] = [Infinity, -Infinity, Infinity, -Infinity];
-    for (const x of [boite.minX, boite.maxX]) {
-      for (const z of [boite.minZ, boite.maxZ]) {
-        for (const y of [0, HAUTEUR_MONDE]) {
+    for (const x of [b.minX, b.maxX]) {
+      for (const z of [b.minZ, b.maxZ]) {
+        for (const y of [-EPAISSEUR_PLATEAU, HAUTEUR_MONDE]) {
           const p = new THREE.Vector3(x, y, z).applyMatrix4(inverse);
           minX = Math.min(minX, p.x);
           maxX = Math.max(maxX, p.x);
@@ -151,7 +276,7 @@ export function creerMonde3d({ conteneur, couche, zone, rappels }) {
       }
     }
     const ratio = largeurPx / hauteurPx;
-    visibleTout = Math.max((maxY - minY) * 1.18, ((maxX - minX) * 1.18) / ratio, 12);
+    visibleTout = Math.max((maxY - minY) * 1.1, ((maxX - minX) * 1.1) / ratio, 12);
     return { cible, zoom: 1 };
   }
 
@@ -171,11 +296,52 @@ export function creerMonde3d({ conteneur, couche, zone, rappels }) {
   new ResizeObserver(redimensionner).observe(conteneur);
 
   // ---------- Éléments affichés ----------
-  const sites = new Map(); // nom → { groupe, mur, toit, etiquette, centre, etat, donnees }
-  const equipements = new Map(); // id → { groupe, corps, poteau, halo, etiquette, site, type, etat, donnees }
-  const cables = new Map(); // clé → { mesh, signature }
-  const coucheCables = new THREE.Group();
-  scene.add(coucheCables);
+  const sites = new Map(); // nom → { groupe, parcelle, mur, toit, …, etiquette, centre, etat, eclat, donnees }
+  const equipements = new Map(); // id → { groupe, corpsGroupe, corpsMesh, pick, ombre, pastille, etiquette, site, type, etat }
+  const liens = new Map(); // clé → { groupe, signature }
+  const coucheLiens = new THREE.Group();
+  scene.add(coucheLiens);
+
+  // Plateau épais + quadrillage : il couvre toutes les parcelles avec une marge.
+  const plateau = new THREE.Mesh(geoBoite, jouetPlateau.faces);
+  scene.add(plateau);
+  let grille = null;
+  let signaturePlateau = '';
+  function majPlateau() {
+    const signature = `${boite.minX},${boite.maxX},${boite.minZ},${boite.maxZ}`;
+    if (signature === signaturePlateau) return;
+    signaturePlateau = signature;
+    const x0 = boite.minX - MARGE_PLATEAU;
+    const x1 = boite.maxX + MARGE_PLATEAU;
+    const z0 = boite.minZ - MARGE_PLATEAU;
+    const z1 = boite.maxZ + MARGE_PLATEAU;
+    plateau.scale.set(x1 - x0, EPAISSEUR_PLATEAU, z1 - z0);
+    plateau.position.set((x0 + x1) / 2, -EPAISSEUR_PLATEAU / 2, (z0 + z1) / 2);
+    const points = [];
+    for (let x = Math.ceil(x0 / 2) * 2; x <= x1; x += 2) points.push(new THREE.Vector3(x, 0.004, z0), new THREE.Vector3(x, 0.004, z1));
+    for (let z = Math.ceil(z0 / 2) * 2; z <= z1; z += 2) points.push(new THREE.Vector3(x0, 0.004, z), new THREE.Vector3(x1, 0.004, z));
+    if (grille) {
+      scene.remove(grille);
+      grille.geometry.dispose();
+    }
+    grille = new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(points), matGrille);
+    scene.add(grille);
+  }
+
+  // Losanges au sol : un léger au survol, un marqué sur l'équipement sélectionné.
+  function creerMarque() {
+    const matFond = suivre(new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.2, depthWrite: false, side: THREE.DoubleSide }));
+    const matContour = suivre(new THREE.LineBasicMaterial());
+    const groupe = new THREE.Group();
+    const fond = new THREE.Mesh(geoPlan, matFond);
+    const contour = new THREE.LineLoop(geoContourMarque, matContour);
+    groupe.add(fond, contour);
+    groupe.visible = false;
+    scene.add(groupe);
+    return { groupe, matFond, matContour };
+  }
+  const marqueSurvol = creerMarque();
+  const marqueSelection = creerMarque();
 
   let aBouge = false; // l'utilisateur a déplacé la vue : on ne recadre plus tout seul
   let siteFocus = null;
@@ -197,52 +363,156 @@ export function creerMonde3d({ conteneur, couche, zone, rappels }) {
 
   function creerSite(nom) {
     const groupe = new THREE.Group();
-    const parcelle = new THREE.Mesh(geoParcelle, matParcelle);
-    const bordure = new THREE.LineSegments(geoBordure, matBordure);
-    const mur = new THREE.Mesh(geoMur, matMur);
-    mur.position.set(BATIMENT.x, 0.3, BATIMENT.z);
-    const toit = new THREE.Mesh(geoToit, matToit.ok);
-    for (const objet of [parcelle, mur, toit]) objet.userData.site = nom;
-    groupe.add(parcelle, bordure, mur, toit);
+    const parcelle = new THREE.Mesh(geoParcelle, jouetParcelle.faces);
+    const contour = new THREE.LineLoop(geoContourParcelle, matBordure);
+    // Le bâtiment : murs (matières propres au site, pour devenir translucides au clic), porte, toit séparé.
+    const jouetMur = creerJouet([1, 0.9, 0.8], true);
+    jouetMur.colorer(P.wall);
+    colorations.push({ jouet: jouetMur, couleur: () => P.wall });
+    const mur = new THREE.Mesh(geoMur, jouetMur.faces);
+    mur.position.set(BATIMENT.x, HAUT_PARCELLE, BATIMENT.z);
+    const porte = new THREE.Mesh(geoPorte, matPorte);
+    porte.position.set(BATIMENT.x, HAUT_PARCELLE + 0.5, BATIMENT.z + BATIMENT.cote / 2 + 0.016);
+    const toit = new THREE.Mesh(geoToit, jouetToit.ok.faces);
+    // Étages en verre de la maquette : cachés tant que le site n'est pas ouvert.
+    const etages = [];
+    for (let i = 0; i < NOMBRE_ETAGES_MAQUETTE; i += 1) {
+      const etage = new THREE.Group();
+      etage.add(new THREE.Mesh(geoEtage, matVerre), new THREE.LineSegments(geoEtageContour, matVerreContour));
+      etage.visible = false;
+      groupe.add(etage);
+      etages.push(etage);
+    }
+    for (const objet of [parcelle, mur, toit, porte]) objet.userData.site = nom;
+    groupe.add(parcelle, contour, mur, porte, toit);
     scene.add(groupe);
     const etiquette = bouton('etiquette etiquette-site', nom, `Zoomer sur le site ${nom}`, () => rappels.site(nom));
-    const entree = { groupe, parcelle, mur, toit, etiquette, centre: { x: 0, z: 0 }, etat: 'ok', donnees: null };
+    const entree = {
+      groupe, parcelle, mur, jouetMur, porte, toit, etages, etiquette,
+      centre: { x: 0, z: 0 }, etat: 'ok', donnees: null, hauteur: 2, yToit: 0,
+      eclat: { v: 0, cible: 0 },
+    };
     sites.set(nom, entree);
     return entree;
   }
 
-  function creerCorps(type) {
+  /** Toit qui se soulève, murs qui deviennent du verre, étages qui se détachent : v va de 0 à 1. */
+  function appliquerEclat(s) {
+    const e = adoucir(s.eclat.v);
+    s.toit.position.set(BATIMENT.x, s.yToit + SOULEVEMENT_TOIT * e, BATIMENT.z);
+    s.jouetMur.opacite(1 - 0.78 * e);
+    s.jouetMur.profondeur(e < 0.01);
+    s.porte.visible = e < 0.15;
+    s.etages.forEach((etage, i) => {
+      etage.visible = e > 0.02;
+      etage.position.set(
+        BATIMENT.x,
+        HAUT_PARCELLE + (s.hauteur * (i + 1)) / (NOMBRE_ETAGES_MAQUETTE + 1) + i * 0.5 * e,
+        BATIMENT.z,
+      );
+    });
+  }
+
+  function viserEclat(nom, cible) {
+    const s = sites.get(nom);
+    if (!s) return;
+    s.eclat.cible = cible;
+    if (sansAnimation()) {
+      s.eclat.v = cible;
+      appliquerEclat(s);
+    }
+    demander();
+  }
+
+  /** Fait avancer les éclatements en cours ; renvoie vrai s'il en reste un. */
+  function animerEclats(dt) {
+    let reste = false;
+    for (const s of sites.values()) {
+      const { eclat } = s;
+      if (eclat.v === eclat.cible) continue;
+      const pas = dt / DUREE_ECLAT_S;
+      eclat.v = eclat.v < eclat.cible ? Math.min(eclat.cible, eclat.v + pas) : Math.max(eclat.cible, eclat.v - pas);
+      appliquerEclat(s);
+      if (eclat.v !== eclat.cible) reste = true;
+    }
+    return reste;
+  }
+
+  /** Le corps d'un équipement : un jouet par type, avec ses détails (rainures, voyants, antennes). */
+  function creerCorps(id, type) {
     const f = formeDuType(type);
-    const corps = new THREE.Mesh(f.forme === 'disque' ? geoDisque : geoBoite, matType[type] ?? matType.inconnu);
-    corps.scale.set(f.l, f.h, f.p);
-    corps.position.y = f.y + f.h / 2;
-    return corps;
+    const jouet = jouetType[type] ?? jouetType.inconnu;
+    const g = new THREE.Group();
+    const disque = f.forme === 'disque';
+    const mesh = new THREE.Mesh(disque ? geoDisque : geoBoite, disque ? jouet.cyl : jouet.faces);
+    mesh.scale.set(f.l, f.h, f.p);
+    mesh.position.y = f.y + f.h / 2;
+    g.add(mesh);
+    const ajouter = (geo, mat, x, y, z, ex = 1, ey = 1, ez = 1) => {
+      const m = new THREE.Mesh(geo, mat);
+      m.position.set(x, y, z);
+      m.scale.set(ex, ey, ez);
+      g.add(m);
+    };
+    if (type === 'serveur') {
+      for (let k = 1; k < 5; k += 1) ajouter(geoBoite, matRainure, 0, f.y + (f.h * k) / 5, f.p / 2 + 0.01, f.l * 1.02, 0.025, 0.03);
+    } else if (type === 'switch') {
+      for (let k = 0; k < 6; k += 1) {
+        ajouter(geoBoite, matVoyant, -f.l / 2 + 0.17 + (k * (f.l - 0.34)) / 5, f.y + f.h * 0.45, f.p / 2 + 0.012, 0.09, 0.09, 0.03);
+      }
+    } else if (type === 'routeur') {
+      for (const sens of [-1, 1]) ajouter(geoAntenne, matPoteau, sens * (f.l / 2 - 0.22), f.y + f.h, -f.p / 2 + 0.2);
+    } else if (type === 'camera') {
+      ajouter(geoBoite, matLentille, 0, f.y + f.h * 0.5, f.p / 2 + 0.02, 0.2, 0.2, 0.05);
+    }
+    for (const enfant of g.children) enfant.userData.equipement = id;
+    return { groupe: g, mesh, f, disque };
   }
 
   function creerEquipement(id) {
     const groupe = new THREE.Group();
-    const halo = new THREE.Mesh(geoHalo, matHalo.ok);
-    halo.position.y = 0.04;
+    const ombre = new THREE.Mesh(geoPlan, matOmbre);
+    ombre.position.set(0.12, 0.012, 0.16);
+    ombre.renderOrder = -1;
     const poteau = new THREE.Mesh(geoPoteau, matPoteau);
     poteau.visible = false;
-    groupe.add(halo, poteau);
+    const pick = new THREE.Mesh(geoBoite, matPick); // une boîte invisible un peu plus grande : cible de clic
+    pick.userData.equipement = id;
+    groupe.add(ombre, poteau, pick);
     scene.add(groupe);
+    const pastille = document.createElement('span');
+    pastille.className = 'pastille';
+    pastille.setAttribute('aria-hidden', 'true');
+    couche.append(pastille);
     const etiquette = bouton('etiquette etiquette-eq', id, `Fiche de ${id}`, () => rappels.equipement(id));
-    const entree = { groupe, corps: null, poteau, halo, etiquette, site: null, type: null, etat: 'ok', donnees: null };
-    halo.userData.equipement = id;
+    const entree = {
+      groupe, corpsGroupe: null, corpsMesh: null, disque: false, pick, ombre, poteau, pastille, etiquette,
+      site: null, type: null, etat: 'ok', donnees: null,
+    };
     equipements.set(id, entree);
     return entree;
   }
 
+  function colorerCorps(e) {
+    if (!e.corpsMesh) return;
+    const jouet = e.etat === 'down' ? jouetPanne : (jouetType[e.type] ?? jouetType.inconnu);
+    e.corpsMesh.material = e.disque ? jouet.cyl : jouet.faces;
+  }
+
   function poserCorps(id, entree, type) {
     if (entree.type === type) return;
-    if (entree.corps) entree.groupe.remove(entree.corps);
-    entree.corps = creerCorps(type);
-    entree.corps.userData.equipement = id;
-    entree.groupe.add(entree.corps);
-    const f = formeDuType(type);
+    if (entree.corpsGroupe) entree.groupe.remove(entree.corpsGroupe);
+    const corps = creerCorps(id, type);
+    entree.corpsGroupe = corps.groupe;
+    entree.corpsMesh = corps.mesh;
+    entree.disque = corps.disque;
+    entree.groupe.add(corps.groupe);
+    const { f } = corps;
     entree.poteau.visible = f.y > 0;
     entree.poteau.scale.y = f.y;
+    entree.ombre.scale.set(f.l * 1.5, 1, f.p * 1.5);
+    entree.pick.scale.set(f.l + 0.3, f.y + f.h + 0.3, f.p + 0.3);
+    entree.pick.position.y = (f.y + f.h) / 2;
     entree.type = type;
   }
 
@@ -259,35 +529,57 @@ export function creerMonde3d({ conteneur, couche, zone, rappels }) {
     if (!e) return;
     scene.remove(e.groupe);
     e.etiquette.remove();
+    e.pastille.remove();
     equipements.delete(id);
   }
 
-  // ---------- Câbles ----------
-  function tracerCable(cle, a, b, memeSite) {
-    const signature = `${a.x},${a.y},${a.z}|${b.x},${b.y},${b.z}`;
-    let c = cables.get(cle);
-    if (c && c.signature === signature) return;
-    if (!c) {
-      c = { mesh: new THREE.Mesh(undefined, matCable), signature: '' };
-      coucheCables.add(c.mesh);
-      cables.set(cle, c);
+  // ---------- Liens : routes WAN et traits LAN posés au sol ----------
+  function tracerLien(cle, a, b, wan, coupe) {
+    const signature = `${a.x},${a.z}|${b.x},${b.z}|${wan}|${coupe}`;
+    let l = liens.get(cle);
+    if (l && l.signature === signature) return;
+    if (!l) {
+      l = { groupe: new THREE.Group(), signature: '' };
+      coucheLiens.add(l.groupe);
+      liens.set(cle, l);
     }
-    c.mesh.geometry?.dispose();
-    const milieu = a.clone().add(b).multiplyScalar(0.5);
+    l.groupe.clear(); // les géométries sont partagées : rien à libérer
     const dx = b.x - a.x;
     const dz = b.z - a.z;
-    const controle = memeSite
-      ? milieu.clone().setY(milieu.y + 0.15)
-      : new THREE.Vector3(milieu.x - dz * 0.18, milieu.y + 2.4, milieu.z + dx * 0.18);
-    const courbe = new THREE.QuadraticBezierCurve3(a, controle, b);
-    c.mesh.geometry = new THREE.TubeGeometry(courbe, 28, 0.055, 6);
-    c.signature = signature;
+    const longueur = Math.hypot(dx, dz);
+    const angle = Math.atan2(dx, dz);
+    const milieu = { x: (a.x + b.x) / 2, z: (a.z + b.z) / 2 };
+    const bande = (largeur, haut, mat, decalage = 0, long = longueur) => {
+      const m = new THREE.Mesh(geoBoite, mat);
+      m.scale.set(largeur, haut, long);
+      m.position.set(milieu.x + Math.sin(angle) * decalage, haut / 2, milieu.z + Math.cos(angle) * decalage);
+      m.rotation.y = angle;
+      l.groupe.add(m);
+    };
+    const pointille = (largeur, haut) => {
+      for (let t = 0; t < longueur; t += 1) {
+        const long = Math.min(0.5, longueur - t);
+        bande(largeur, haut, liensMat.coupe, -longueur / 2 + t + long / 2, long);
+      }
+    };
+    if (wan) {
+      bande(0.95, HAUT_PARCELLE + 0.012, liensMat.routeBord);
+      bande(0.75, HAUT_PARCELLE + 0.018, liensMat.route);
+      if (coupe) pointille(0.14, HAUT_PARCELLE + 0.024);
+      else bande(0.1, HAUT_PARCELLE + 0.024, liensMat.ok);
+    } else if (coupe) {
+      pointille(0.16, HAUT_PARCELLE + 0.018);
+    } else {
+      bande(0.14, HAUT_PARCELLE + 0.018, liensMat.lan);
+    }
+    l.signature = signature;
   }
 
   // ---------- Mise à jour par identifiant ----------
   /** Applique la carte : ajoute, déplace, recolore et retire seulement ce qui a changé. */
   function mettreAJour(carte, diff, premier) {
     boite = boiteDuMonde(carte.sites);
+    majPlateau();
     for (const nom of diff.sites.retires) supprimerSite(nom);
     for (const id of diff.equipements.retires) supprimerEquipement(id);
     const nouveaux = [];
@@ -296,48 +588,51 @@ export function creerMonde3d({ conteneur, couche, zone, rappels }) {
     for (const donneesSite of carte.sites) {
       const existait = sites.has(donneesSite.nom);
       const s = sites.get(donneesSite.nom) ?? creerSite(donneesSite.nom);
-      if (!existait) nouveaux.push({ type: 'site', objet: s.groupe });
+      if (!existait) nouveaux.push({ type: 'site', nom: donneesSite.nom, objet: s.groupe });
       s.donnees = donneesSite;
       s.centre = positionVersMonde(donneesSite.position);
       s.groupe.position.set(s.centre.x, 0, s.centre.z);
       s.etat = etatDuSite(donneesSite.equipements);
-      s.toit.material = matToit[s.etat];
-      const h = hauteurBatiment(donneesSite.equipements.length);
-      s.mur.scale.y = h;
-      s.toit.position.set(BATIMENT.x, 0.3 + h + 0.125, BATIMENT.z);
+      s.toit.material = jouetToit[s.etat].faces;
+      s.etiquette.dataset.etat = s.etat;
+      s.hauteur = hauteurBatiment(donneesSite.equipements.length);
+      s.mur.scale.y = s.hauteur;
+      s.yToit = HAUT_PARCELLE + s.hauteur + 0.1;
+      appliquerEclat(s);
 
       const places = placerDansParcelle(donneesSite.equipements);
       for (const donnees of donneesSite.equipements) {
         const dejaLa = equipements.has(donnees.id);
         const e = equipements.get(donnees.id) ?? creerEquipement(donnees.id);
-        if (!dejaLa) nouveaux.push({ type: 'equipement', objet: e.groupe });
+        if (!dejaLa) nouveaux.push({ type: 'equipement', site: donneesSite.nom, objet: e.groupe });
         poserCorps(donnees.id, e, donnees.type);
         e.site = donneesSite.nom;
         e.donnees = donnees;
         e.etat = donnees.etat;
-        e.halo.material = matHalo[donnees.etat] ?? matHalo.ok;
+        e.pastille.dataset.etat = donnees.etat;
+        colorerCorps(e);
         const p = places.get(donnees.id);
-        e.groupe.position.set(s.centre.x + p.x, 0.3, s.centre.z + p.z);
-        pointsEquipements.set(donnees.id, new THREE.Vector3(s.centre.x + p.x, 0.75, s.centre.z + p.z));
+        e.groupe.position.set(s.centre.x + p.x, HAUT_PARCELLE, s.centre.z + p.z);
+        pointsEquipements.set(donnees.id, { x: s.centre.x + p.x, z: s.centre.z + p.z });
         e.etiquette.setAttribute('aria-label', `Fiche de ${donnees.id}, ${donnees.type}, état ${donnees.etat}`);
       }
     }
 
     const voulus = new Set();
-    const siteDe = new Map([...equipements].map(([id, e]) => [id, e.site]));
     for (const lien of carte.liens) {
       const a = pointsEquipements.get(lien.equipement_a);
       const b = pointsEquipements.get(lien.equipement_b);
       if (!a || !b) continue;
+      const ea = equipements.get(lien.equipement_a);
+      const eb = equipements.get(lien.equipement_b);
       const cle = cleCable(lien);
       voulus.add(cle);
-      tracerCable(cle, a, b, siteDe.get(lien.equipement_a) === siteDe.get(lien.equipement_b));
+      tracerLien(cle, a, b, ea.site !== eb.site, ea.etat === 'down' || eb.etat === 'down');
     }
-    for (const [cle, c] of cables) {
+    for (const [cle, l] of liens) {
       if (voulus.has(cle)) continue;
-      c.mesh.geometry?.dispose();
-      coucheCables.remove(c.mesh);
-      cables.delete(cle);
+      coucheLiens.remove(l.groupe);
+      liens.delete(cle);
     }
 
     if (premier || (!aBouge && vue.zoom === 1)) {
@@ -351,29 +646,38 @@ export function creerMonde3d({ conteneur, couche, zone, rappels }) {
   }
 
   // ---------- Scan d'arrivée (premier chargement seulement) ----------
+  // Les sites sortent du plateau un par un (petit rebond de 0,4 s), puis leurs équipements, puis les liens.
   let scan = null; // { t0, elements: [{ objet, debut, duree, mode }], fin }
   function demarrerScan(nouveaux) {
     const elements = [];
-    nouveaux.filter((n) => n.type === 'site').forEach((n, i) => {
-      n.objet.scale.y = 0;
-      elements.push({ objet: n.objet, debut: i * 180, duree: 500, mode: 'hauteur' });
-    });
-    nouveaux.filter((n) => n.type === 'equipement').forEach((n, i) => {
+    const debutSite = new Map();
+    nouveaux
+      .filter((n) => n.type === 'site')
+      .forEach((n, k) => {
+        n.objet.scale.y = 0;
+        debutSite.set(n.nom, k * 450);
+        elements.push({ objet: n.objet, debut: k * 450, duree: 420, mode: 'hauteur' });
+      });
+    const compte = new Map();
+    for (const n of nouveaux.filter((x) => x.type === 'equipement')) {
       n.objet.scale.setScalar(0);
-      elements.push({ objet: n.objet, debut: 700 + i * 60, duree: 400, mode: 'tout' });
-    });
-    matCable.opacity = 0;
-    elements.push({ objet: null, debut: 1500, duree: 500, mode: 'cables' });
-    scan = { t0: performance.now(), elements, fin: Math.max(...elements.map((e) => e.debut + e.duree)) };
+      const j = compte.get(n.site) ?? 0;
+      compte.set(n.site, j + 1);
+      elements.push({ objet: n.objet, debut: (debutSite.get(n.site) ?? 0) + 280 + j * 70, duree: 420, mode: 'tout' });
+    }
+    const finObjets = Math.max(0, ...elements.map((e) => e.debut + e.duree));
+    reglerOpaciteLiens(0);
+    elements.push({ objet: null, debut: finObjets, duree: 500, mode: 'liens' });
+    scan = { t0: performance.now(), elements, fin: finObjets + 500 };
     document.querySelector('#passer-animation').hidden = false;
   }
 
   function appliquerScan(ecoule) {
     for (const e of scan.elements) {
-      const p = adoucir((ecoule - e.debut) / e.duree);
-      if (e.mode === 'hauteur') e.objet.scale.y = p;
-      else if (e.mode === 'tout') e.objet.scale.setScalar(p);
-      else matCable.opacity = p;
+      const p = (ecoule - e.debut) / e.duree;
+      if (e.mode === 'hauteur') e.objet.scale.y = rebond(p);
+      else if (e.mode === 'tout') e.objet.scale.setScalar(rebond(p));
+      else reglerOpaciteLiens(borne01(p));
     }
   }
 
@@ -432,13 +736,13 @@ export function creerMonde3d({ conteneur, couche, zone, rappels }) {
   }
 
   /**
-   * Cadre toute la parcelle (sol + bâtiment) avec une marge : on projette les 8 coins de la boîte
-   * du site sur les axes de l'écran, puis on choisit le zoom d'après la taille du canvas.
+   * Cadre toute la parcelle (sol + bâtiment, toit soulevé compris) avec une marge : on projette les
+   * 8 coins de la boîte du site sur les axes de l'écran, puis on choisit le zoom d'après le canvas.
    */
   const etatSite = (nom) => {
     const s = sites.get(nom);
     const nb = s.donnees?.equipements.length ?? 0;
-    const haut = 0.3 + hauteurBatiment(nb) + 0.25;
+    const haut = HAUT_PARCELLE + hauteurBatiment(nb) + 0.2 + SOULEVEMENT_TOIT;
     const droite = new THREE.Vector3(dir.z, 0, -dir.x).normalize();
     const vertical = new THREE.Vector3().crossVectors(dir, droite).normalize();
     const centre = new THREE.Vector3(s.centre.x, haut / 2, s.centre.z);
@@ -458,7 +762,7 @@ export function creerMonde3d({ conteneur, couche, zone, rappels }) {
     const ratio = largeurPx / hauteurPx;
     const zoom = Math.min(
       (visibleTout * ratio) / ((maxR - minR) * 1.2), // marge de 20 % en largeur
-      visibleTout / ((maxU - minU) * 1.35), // un peu plus en hauteur : étiquettes au-dessus
+      visibleTout / ((maxU - minU) * 1.3), // un peu plus en hauteur : étiquettes au-dessus
     );
     const cible = centre
       .addScaledVector(droite, (minR + maxR) / 2)
@@ -470,18 +774,21 @@ export function creerMonde3d({ conteneur, couche, zone, rappels }) {
   function focaliser(nom) {
     if (!sites.has(nom) || siteFocus === nom) return;
     if (siteFocus === null) vueAvantFocus = copie();
+    else viserEclat(siteFocus, 0); // on passe d'un site à un autre : l'ancien se referme
     siteFocus = nom;
     siteEtiquete = null;
     aBouge = true;
     rappels.focus(nom);
     volerVers(etatSite(nom), () => {
       siteEtiquete = nom;
+      viserEclat(nom, 1); // une fois la caméra arrivée : le toit se soulève, les étages se détachent
       demander();
     });
   }
 
   function retourReseau() {
     if (siteFocus === null) return;
+    viserEclat(siteFocus, 0);
     siteFocus = null;
     siteEtiquete = null;
     rappels.focus(null);
@@ -557,9 +864,9 @@ export function creerMonde3d({ conteneur, couche, zone, rappels }) {
   function toucher(px, py) {
     rayon.setFromCamera(new THREE.Vector2((px / largeurPx) * 2 - 1, -(py / hauteurPx) * 2 + 1), camera);
     const cibles = [];
-    for (const e of equipements.values()) cibles.push(e.corps, e.halo);
-    for (const s of sites.values()) cibles.push(s.parcelle, s.mur, s.toit);
-    const touche = rayon.intersectObjects(cibles.filter(Boolean), false)[0];
+    for (const e of equipements.values()) cibles.push(e.pick);
+    for (const s of sites.values()) cibles.push(s.parcelle, s.mur, s.toit, s.porte);
+    const touche = rayon.intersectObjects(cibles, false)[0];
     if (!touche) return null;
     const { equipement, site } = touche.object.userData;
     return equipement ? { equipement } : { site };
@@ -662,22 +969,41 @@ export function creerMonde3d({ conteneur, couche, zone, rappels }) {
     { signal },
   );
 
-  // ---------- Étiquettes (HTML posé sur la scène) ----------
+  // ---------- Losanges au sol (survol et sélection) ----------
+  function placerMarque(marque, id, couleur, opaciteFond) {
+    const e = id ? equipements.get(id) : null;
+    marque.groupe.visible = Boolean(e) && e.groupe.scale.x > 0.5;
+    if (!marque.groupe.visible) return;
+    const f = formeDuType(e.type);
+    const cote = Math.max(f.l, f.p) + 0.5;
+    marque.groupe.position.set(e.groupe.position.x, HAUT_PARCELLE + 0.02, e.groupe.position.z);
+    marque.groupe.scale.set(cote, 1, cote);
+    marque.matFond.color.set(couleur);
+    marque.matFond.opacity = opaciteFond;
+    marque.matContour.color.set(couleur);
+  }
+
+  // ---------- Pastilles et étiquettes (HTML posé sur la scène) ----------
   const temp = new THREE.Vector3();
   const PAS_ETIQUETTE_PX = 24; // décalage vertical entre deux étiquettes qui se touchent
+  const ECART_PASTILLE_PX = 12; // l'étiquette d'un équipement flotte au-dessus de sa pastille
   const rectangles = []; // les étiquettes déjà posées dans cette image : { x0, x1, y0, y1 }
 
   const seChevauchent = (a, b) => a.x0 < b.x1 && a.x1 > b.x0 && a.y0 < b.y1 && a.y1 > b.y0;
 
+  function ecran(x, y, z) {
+    temp.set(x, y, z).project(camera);
+    return { px: (temp.x * 0.5 + 0.5) * largeurPx, py: (-temp.y * 0.5 + 0.5) * hauteurPx };
+  }
+
   /** Pose l'étiquette au-dessus du point ; si elle en touche une autre, la monte d'un cran, puis la descend. */
-  function placerEtiquette(etiquette, x, y, z, visible, indispensable = true) {
+  function placerEtiquette(etiquette, x, y, z, visible, indispensable = true, ecart = 0) {
     if (!visible) {
       etiquette.hidden = true;
       return;
     }
-    temp.set(x, y, z).project(camera);
-    const px = (temp.x * 0.5 + 0.5) * largeurPx;
-    const py = (-temp.y * 0.5 + 0.5) * hauteurPx;
+    const { px, py: py0 } = ecran(x, y, z);
+    const py = py0 - ecart;
     etiquette.hidden = false; // il faut qu'elle soit affichée pour mesurer sa taille
     const l = etiquette.offsetWidth;
     const h = etiquette.offsetHeight;
@@ -696,20 +1022,33 @@ export function creerMonde3d({ conteneur, couche, zone, rappels }) {
 
   function mettreAJourEtiquettes() {
     rectangles.length = 0;
-    // Ordre de priorité : pannes, puis sélection et survol, puis le reste ; les sites en dernier.
+    placerMarque(marqueSurvol, survol && survol !== selection ? survol : null, P.brand, 0.1);
+    placerMarque(marqueSelection, selection, P.brand, 0.22);
+    // Pastilles : toujours là, un anneau pulse (CSS) si l'équipement est lent ou en panne.
+    for (const e of equipements.values()) {
+      const f = formeDuType(e.type);
+      const p = e.groupe.position;
+      const apparu = e.groupe.scale.x > 0.3;
+      e.pastille.hidden = !apparu;
+      if (!apparu) continue;
+      const { px, py } = ecran(p.x, p.y + f.y + f.h + 0.32, p.z);
+      e.pastille.style.transform = `translate(${px}px, ${py}px)`;
+    }
+    // Étiquettes, par priorité : pannes, puis sélection et survol, puis le reste ; les sites en dernier.
     const rang = (id, e) => (e.etat === 'down' ? 0 : id === selection ? 1 : id === survol ? 2 : 3);
     const liste = [...equipements].sort((a, b) => rang(...a) - rang(...b));
     for (const [id, e] of liste) {
       const f = formeDuType(e.type);
       const visible =
-        e.etat === 'down' || id === survol || id === selection || (siteEtiquete !== null && e.site === siteEtiquete);
+        e.groupe.scale.x > 0.3 &&
+        (e.etat === 'down' || id === survol || id === selection || (siteEtiquete !== null && e.site === siteEtiquete));
       const p = e.groupe.position;
-      placerEtiquette(e.etiquette, p.x, p.y + f.y + f.h + 0.45, p.z, visible, rang(id, e) < 3);
+      placerEtiquette(e.etiquette, p.x, p.y + f.y + f.h + 0.32, p.z, visible, rang(id, e) < 3, ECART_PASTILLE_PX);
       e.etiquette.classList.toggle('actif', id === selection);
       e.etiquette.dataset.etat = e.etat;
     }
     for (const s of sites.values()) {
-      placerEtiquette(s.etiquette, s.centre.x + 5, 0.5, s.centre.z + 5, true);
+      placerEtiquette(s.etiquette, s.centre.x + 5, 0.5, s.centre.z + 5, s.groupe.scale.y > 0.3);
       s.etiquette.classList.toggle('actif', siteFocus === s.donnees?.nom);
     }
   }
@@ -718,6 +1057,7 @@ export function creerMonde3d({ conteneur, couche, zone, rappels }) {
   let image = 0;
   let sale = true;
   let dernierePulsation = 0;
+  let dernierImage = 0;
 
   function pulsants() {
     if (sansAnimation()) return false;
@@ -732,6 +1072,8 @@ export function creerMonde3d({ conteneur, couche, zone, rappels }) {
   function boucle(maintenant) {
     image = 0;
     if (document.hidden) return;
+    const dt = Math.min(0.1, Math.max(0, (maintenant - dernierImage) / 1000));
+    dernierImage = maintenant;
     if (vol) {
       avancerVol(maintenant);
       sale = true;
@@ -742,23 +1084,23 @@ export function creerMonde3d({ conteneur, couche, zone, rappels }) {
       sale = true;
       if (ecoule >= scan.fin) finirScan();
     }
+    const eclatEnCours = animerEclats(dt);
+    if (eclatEnCours) sale = true;
     const pulse = pulsants();
     if (pulse && maintenant - dernierePulsation > INTERVALLE_PULSATION_MS) {
       dernierePulsation = maintenant;
       const onde = 0.5 + 0.5 * Math.sin(maintenant / 260);
-      matToit.down.opacity = 0.62 + 0.38 * onde;
-      matHalo.down.opacity = 0.45 + 0.55 * onde;
+      jouetToit.down.opacite(0.62 + 0.38 * onde);
       sale = true;
     } else if (!pulse) {
-      matToit.down.opacity = 1;
-      matHalo.down.opacity = 0.9;
+      jouetToit.down.opacite(1);
     }
     if (sale) {
       sale = false;
       renderer.render(scene, camera);
       mettreAJourEtiquettes();
     }
-    if (vol || scan || pulse) image = requestAnimationFrame(boucle);
+    if (vol || scan || pulse || eclatEnCours) image = requestAnimationFrame(boucle);
   }
 
   document.addEventListener('visibilitychange', () => demander(), { signal });
@@ -813,7 +1155,7 @@ export function creerMonde3d({ conteneur, couche, zone, rappels }) {
       cible: vue.cible.toArray(),
       sites: sites.size,
       equipements: equipements.size,
-      cables: cables.size,
+      liens: liens.size,
       image,
       siteFocus,
       projeter: (x, y, z) => {
@@ -823,13 +1165,14 @@ export function creerMonde3d({ conteneur, couche, zone, rappels }) {
       },
       sitesCentres: Object.fromEntries([...sites].map(([n, s]) => [n, s.centre])),
       equipementsPos: Object.fromEntries([...equipements].map(([id, e]) => [id, e.groupe.position.toArray()])),
+      eclats: Object.fromEntries([...sites].map(([n, s]) => [n, s.eclat.v])),
+      etages: Object.fromEntries([...sites].map(([n, s]) => [n, s.etages.filter((x) => x.visible).length])),
     }),
     detruire() {
       arret.abort();
       if (image) cancelAnimationFrame(image);
-      for (const g of [geoParcelle, geoBordure, geoMur, geoToit, geoHalo, geoPoteau, geoBoite, geoDisque]) g.dispose();
-      for (const c of cables.values()) c.mesh.geometry?.dispose();
-      for (const m of [matParcelle, matBordure, matMur, matCable, matPoteau, ...Object.values(matToit), ...Object.values(matHalo), ...Object.values(matType)]) m.dispose();
+      grille?.geometry.dispose();
+      for (const objet of aLiberer) objet.dispose();
       renderer.dispose();
       renderer.forceContextLoss();
       canvas.remove();

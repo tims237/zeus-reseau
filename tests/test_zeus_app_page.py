@@ -147,6 +147,22 @@ def test_la_page_a_la_carte_3d_et_garde_la_carte_svg_en_secours() -> None:
     assert "brancherCamera" in (DOSSIER_WEB / "carte.js").read_text(encoding="utf-8")
 
 
+def test_le_decor_3d_a_sa_palette_claire_et_sombre_et_ses_pastilles() -> None:
+    css = (DOSSIER_WEB / "style.css").read_text(encoding="utf-8")
+    for variable in ["--ground", "--plot-edge", "--roof", "--wall", "--wan", "--wan-edge"]:
+        assert css.count(f"{variable}:") == 2, variable  # une fois en clair, une fois en sombre
+    assert ".pastille" in css
+
+
+def test_la_carte_3d_ne_montre_ni_trafic_ni_technicien_inventes() -> None:
+    # L'API n'a aucune donnée de trafic ni d'intervention : rien ne doit circuler sur la carte.
+    texte = (DOSSIER_WEB / "monde3d.js").read_text(encoding="utf-8").lower()
+    for interdit in ["camionnette", "technicien", "trafic", "circul"]:
+        for ligne in texte.splitlines():
+            if interdit in ligne:
+                assert ligne.lstrip().startswith("//"), ligne  # seulement dans un commentaire
+
+
 def test_la_carte_3d_importe_three_depuis_vendor() -> None:
     texte = (DOSSIER_WEB / "monde3d.js").read_text(encoding="utf-8")
     assert "from './vendor/three.module.min.js'" in texte
