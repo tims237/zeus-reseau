@@ -4,8 +4,9 @@ Lancer :  uvicorn zeus_app.demo:app
 Puis ouvrir http://127.0.0.1:8000/ dans un navigateur.
 
 Le réseau est inventé et gardé en mémoire : trois sites (DC, LIL, PAR), dix équipements,
-neuf câbles. Une borne est en panne (ap-lil-02) et un switch est lent (sw-par), pour voir
-les trois couleurs de la carte.
+neuf câbles. Une borne est en panne (ap-lil-02), un switch est lent (sw-par) et un port est
+tombé sur rt-lil (e1-2), pour voir les trois couleurs de la carte et la localisation 3D d'un
+port en panne (rt-lil a un emplacement complet : étage, baie, U).
 """
 
 from datetime import datetime
@@ -93,6 +94,10 @@ _CABLES = [
 
 _PANNE = "ap-lil-02"  # hors ligne
 _LENT = "sw-par"  # CPU et latence au-dessus des seuils
+# Un port tombé sur un équipement à l'emplacement complet (étage, baie, U) : la localisation 3D
+# peut ainsi allumer le port en rouge.
+_PORT_EQUIPEMENT = "rt-lil"
+_PORT = "e1-2"
 
 
 def _photo() -> EtatReseau:
@@ -123,6 +128,8 @@ def _photo() -> EtatReseau:
             repond=nom != _PANNE,
             cpu=92.0 if nom == _LENT else 20.0,
             latence_ms=150.0 if nom == _LENT else 8.0,
+            # Le port tombé de rt-lil : son relevé le dit, donc l'incident reste ouvert.
+            interfaces={"e1-1": True, _PORT: False} if nom == _PORT_EQUIPEMENT else {},
         )
         for nom, *_ in _EQUIPEMENTS
     ]
@@ -130,7 +137,7 @@ def _photo() -> EtatReseau:
 
 
 def _memoire_de_demo() -> Memoire:
-    """Une mémoire qui connaît déjà les deux incidents ouverts de la démonstration."""
+    """Une mémoire qui connaît déjà les trois incidents ouverts de la démonstration."""
     memoire = Memoire(RACINE)
     ouvert_le = datetime.now()
     memoire.incidents = {
@@ -151,6 +158,16 @@ def _memoire_de_demo() -> Memoire:
             categorie="lenteur",
             titre=f"{_LENT} est lent",
             equipements_touches=[_LENT],
+        ),
+        f"port:{_PORT_EQUIPEMENT}/{_PORT}": Incident(
+            id=f"port:{_PORT_EQUIPEMENT}/{_PORT}",
+            equipement_id=_PORT_EQUIPEMENT,
+            interface=_PORT,
+            gravite="down",
+            ouvert_le=ouvert_le,
+            categorie="port",
+            titre=f"Port {_PORT} de {_PORT_EQUIPEMENT} tombé",
+            equipements_touches=[_PORT_EQUIPEMENT],
         ),
     }
     return memoire
