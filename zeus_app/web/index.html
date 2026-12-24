@@ -3,15 +3,30 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
   <title>ZeusRéseau</title>
   <link rel="icon" href="data:,">
   <link rel="stylesheet" href="/style.css">
 </head>
 <body>
-  <header class="entete">
-    <h1>ZeusRéseau</h1>
+  <header class="barre">
+    <div class="marque">
+      <!-- Le logo : un hexagone bleu et un éclair jaune. -->
+      <svg class="logo" viewBox="0 0 32 32" aria-hidden="true">
+        <path d="M16 2 28 9v14l-12 7L4 23V9z" fill="var(--brand)"/>
+        <path d="M17.5 7 10 17.5h5L13.5 25 22 14h-5.2z" fill="#FFC83D"/>
+      </svg>
+      <h1>ZeusRéseau</h1>
+    </div>
+    <p id="direct" class="direct" data-etat="attente"><span class="point" aria-hidden="true"></span><span id="direct-texte">En attente</span></p>
     <p id="horodatage">En attente de la carte…</p>
   </header>
+  <section class="compteurs" aria-label="Résumé du réseau">
+    <p class="compteur"><span id="kpi-equipements" class="valeur">–</span><span class="libelle">Équipements</span></p>
+    <p class="compteur"><span id="kpi-hors-ligne" class="valeur">–</span><span class="libelle">Hors ligne</span></p>
+    <p class="compteur"><span id="kpi-lents" class="valeur">–</span><span class="libelle">Lents</span></p>
+    <p class="compteur"><span id="kpi-sites" class="valeur">–</span><span class="libelle">Sites</span></p>
+  </section>
   <p id="statut" role="status" class="statut" hidden></p>
   <button id="passer-animation" type="button" hidden>Passer l’animation</button>
   <main id="zone-carte" tabindex="0" aria-label="Carte du réseau : flèches pour déplacer, plus et moins pour zoomer, zéro pour recentrer">

@@ -25,7 +25,7 @@ include = ["zeus_core*", "briques*", "sondes*", "zeus_app*"]
 
 [tool.setuptools.package-data]
 # La page web de la carte voyage avec le paquet.
-zeus_app = ["web/*", "web/vendor/*"]
+zeus_app = ["web/*", "web/vendor/*", "web/vendor/fonts/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

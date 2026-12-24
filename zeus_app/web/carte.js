@@ -308,6 +308,22 @@ function messageStatut(texte) {
   statut.hidden = texte === null;
 }
 
+/** Le voyant « en direct » de la barre du haut : ok (à jour), attente (bleu clignotant) ou perdu (gris). */
+function voyant(etat, texte) {
+  document.querySelector('#direct').dataset.etat = etat;
+  document.querySelector('#direct-texte').textContent = texte;
+}
+
+/** Les quatre compteurs, calculés depuis la carte. */
+function majCompteurs(carte) {
+  const equipements = carte.sites.flatMap((s) => s.equipements);
+  const nombre = (etat) => equipements.filter((e) => e.etat === etat).length;
+  document.querySelector('#kpi-equipements').textContent = String(equipements.length);
+  document.querySelector('#kpi-hors-ligne').textContent = String(nombre('down'));
+  document.querySelector('#kpi-lents').textContent = String(nombre('lent'));
+  document.querySelector('#kpi-sites').textContent = String(carte.sites.length);
+}
+
 /** Empreinte du contenu, sans l'horodatage qui change à chaque photo. */
 function empreinte(carte) {
   return JSON.stringify({ sites: carte.sites, liens: carte.liens });
@@ -321,11 +337,14 @@ async function charger() {
     const reponse = await fetch('/carte', { cache: 'no-store' });
     if (reponse.status === 503) {
       messageStatut('En attente de la première photo du réseau…');
+      voyant('attente', 'En attente');
       return;
     }
     if (!reponse.ok) throw new Error(`Carte : ${reponse.status}`);
     const carte = await reponse.json();
     messageStatut(null);
+    voyant('ok', 'En direct');
+    majCompteurs(carte);
     const date = new Date(carte.horodatage);
     horodatage.textContent = Number.isNaN(date.getTime())
       ? ''
@@ -341,6 +360,7 @@ async function charger() {
     empreinteActuelle = nouvelle;
   } catch {
     messageStatut('Connexion perdue');
+    voyant('perdu', 'Connexion perdue');
   } finally {
     enCours = false;
   }

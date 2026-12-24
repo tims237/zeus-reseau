@@ -1,46 +1,94 @@
+/* Police Sora, copiée dans le projet (licence OFL dans vendor/fonts) : aucun site extérieur. */
+@font-face { font-family: Sora; font-weight: 400; font-style: normal; font-display: swap;
+  src: url("/vendor/fonts/sora-latin-400-normal.woff2") format("woff2"); }
+@font-face { font-family: Sora; font-weight: 600; font-style: normal; font-display: swap;
+  src: url("/vendor/fonts/sora-latin-600-normal.woff2") format("woff2"); }
+@font-face { font-family: Sora; font-weight: 700; font-style: normal; font-display: swap;
+  src: url("/vendor/fonts/sora-latin-700-normal.woff2") format("woff2"); }
+
+/* Palette : clair par défaut, sombre automatique. La carte et la 3D lisent ces variables. */
 :root {
-  color-scheme: light;
-  font-family: -apple-system, "SF Pro Text", Inter, system-ui, sans-serif;
-  color: #1D1D1F;
-  background: #F5F5F7;
+  color-scheme: light dark;
+  --bg: #E6ECF1; --plot: #F6F8FA; --ink: #17212B; --ink-2: #56636F; --line: #D3DBE3;
+  --brand: #2F5BEA; --ok: #1C9E69; --warn: #E0901A; --down: #E5484D; --off: #8A96A3;
+  --verre: rgb(246 248 250 / 78%); --ombre: 0 8px 24px rgb(23 33 43 / 12%);
+  font-family: Sora, -apple-system, "Segoe UI", system-ui, sans-serif;
+  color: var(--ink); background: var(--bg);
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0E1620; --plot: #1C2935; --ink: #E5ECF2; --ink-2: #93A1AE; --line: #2A3745;
+    --brand: #5D84FF; --ok: #2DBA80; --warn: #F0A63A; --down: #F0585D;
+    --verre: rgb(28 41 53 / 78%); --ombre: 0 8px 24px rgb(0 0 0 / 40%);
+  }
 }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
-body { margin: 0; min-height: 100vh; }
+body { margin: 0; height: 100vh; display: flex; flex-direction: column; overflow: hidden; }
+button, select { font: inherit; color: inherit; }
+:focus-visible { outline: 3px solid var(--brand); outline-offset: 2px; }
 
-.entete { display: flex; align-items: baseline; justify-content: space-between; padding: 18px 28px; }
-h1 { margin: 0; font-size: 1.5rem; }
-.entete p { margin: 0; color: #6e6e73; font-size: .9rem; }
-.statut { margin: 0 28px 12px; padding: 12px 16px; border-radius: 12px; background: #fff; }
+/* Barre du haut : logo, indicateur en direct, heure de la photo. */
+.barre {
+  display: flex; align-items: center; gap: 20px; padding: 10px 24px; min-height: 56px;
+  background: var(--verre); border-bottom: 1px solid var(--line); backdrop-filter: blur(10px);
+}
+.marque { display: flex; align-items: center; gap: 10px; }
+.logo { width: 30px; height: 30px; }
+h1 { margin: 0; font-size: 1.15rem; font-weight: 700; letter-spacing: -.01em; }
+.barre p { margin: 0; }
+#horodatage { margin-left: auto; color: var(--ink-2); font-size: .85rem; }
+.direct {
+  display: flex; align-items: center; gap: 8px; padding: 5px 12px; border-radius: 999px;
+  border: 1px solid var(--line); background: var(--plot); font-size: .82rem; font-weight: 600;
+}
+.point { width: 9px; height: 9px; border-radius: 50%; background: var(--off); }
+.direct[data-etat="ok"] .point { background: var(--ok); }
+.direct[data-etat="attente"] .point { background: var(--brand); animation: clignote 1.1s ease-in-out infinite alternate; }
+.direct[data-etat="perdu"] .point { background: var(--off); }
 
-#zone-carte { position: relative; overflow: hidden; height: calc(100vh - 82px); }
+/* Compteurs. */
+.compteurs { display: flex; gap: 12px; padding: 12px 24px 18px; margin-bottom: -6px; overflow-x: auto; }
+.compteur {
+  margin: 0; min-width: 130px; padding: 10px 16px; display: flex; flex-direction: column; gap: 2px;
+  background: var(--verre); border: 1px solid var(--line); border-radius: 14px;
+  box-shadow: var(--ombre); backdrop-filter: blur(10px);
+}
+.compteur .valeur { font-size: 1.5rem; font-weight: 700; }
+.compteur .libelle { color: var(--ink-2); font-size: .78rem; }
+.statut {
+  margin: 8px 24px 0; padding: 10px 16px; border-radius: 12px; font-size: .9rem;
+  background: var(--verre); border: 1px solid var(--line);
+}
+
+/* La carte : un cadre qui contient le SVG que la caméra déplace et zoome. */
+#zone-carte {
+  position: relative; flex: 1; min-height: 0; margin: 12px 24px 24px; overflow: hidden;
+  border: 1px solid var(--line); border-radius: 16px; background: var(--plot);
+}
 #carte { display: block; width: 100%; height: 100%; touch-action: none; cursor: grab; }
 #carte.deplacement { cursor: grabbing; }
 .zoom { position: absolute; right: 16px; bottom: 16px; display: flex; flex-direction: column; gap: 8px; }
 .zoom button {
-  width: 44px; height: 44px; border: 0; border-radius: 12px; font-size: 1.3rem; cursor: pointer;
-  background: #fff; box-shadow: 0 4px 14px rgb(0 0 0 / 14%);
+  width: 40px; height: 40px; border: 1px solid var(--line); border-radius: 12px;
+  font-size: 1.2rem; cursor: pointer; background: var(--verre); box-shadow: var(--ombre);
+  backdrop-filter: blur(10px);
 }
+.zoom button:hover { background: var(--bg); }
 
-/* Blocs de sites en verre : fond blanc translucide, bord fin, ombre douce. */
-.couche-sites rect {
-  fill: rgb(255 255 255 / 82%);
-  stroke: #e6e6eb;
-  stroke-width: 1;
-  filter: drop-shadow(0 8px 18px rgb(0 0 0 / 8%));
-}
-.nom-site { fill: #1D1D1F; font-size: 20px; font-weight: 650; }
-.cable { stroke: #8e8e93; stroke-width: 3; fill: none; }
-
+/* Blocs de sites, équipements, câbles : couleurs prises dans la palette. */
+.couche-sites rect { fill: var(--bg); stroke: var(--line); stroke-width: 1.5; }
+.nom-site { fill: var(--ink); font-size: 20px; font-weight: 600; }
+.cable { stroke: var(--ink-2); stroke-width: 3; fill: none; opacity: .6; }
 .equipement { cursor: pointer; }
-.equipement circle { stroke: #fff; stroke-width: 3; }
-.equipement text { fill: #1D1D1F; font-size: 13px; }
-.equipement .texte-etat { fill: #6e6e73; font-size: 11px; }
-.etat-ok circle { fill: #34C759; }
-.etat-lent circle { fill: #FF9500; }
-.etat-down circle { fill: #FF3B30; animation: pulsation 1.5s ease-in-out infinite alternate; }
+.equipement circle { stroke: var(--plot); stroke-width: 3; }
+.equipement text { fill: var(--ink); font-size: 13px; }
+.equipement .texte-etat { fill: var(--ink-2); font-size: 11px; }
+.etat-ok circle { fill: var(--ok); }
+.etat-lent circle { fill: var(--warn); }
+.etat-down circle { fill: var(--down); animation: pulsation 1.5s ease-in-out infinite alternate; }
 .equipement:focus { outline: none; }
-.equipement:focus-visible circle { stroke: #007aff; stroke-width: 5; }
+.equipement:focus-visible circle { stroke: var(--brand); stroke-width: 5; }
 
 /* Scan d'arrivée (premier chargement) : sites, puis équipements, puis câbles. */
 #carte.scan .couche-sites > g { animation: apparition .5s ease-out both; }
@@ -48,53 +96,55 @@ h1 { margin: 0; font-size: 1.5rem; }
 #carte.scan .couche-cables path { animation: apparition .5s ease-out 1s both; }
 
 #passer-animation {
-  position: fixed; z-index: 2; right: 24px; top: 78px;
-  padding: 10px 16px; border: 0; border-radius: 20px;
-  background: #1D1D1F; color: #fff; cursor: pointer;
+  position: fixed; z-index: 2; right: 40px; top: 76px; padding: 8px 16px; border: 0;
+  border-radius: 999px; background: var(--ink); color: var(--bg); cursor: pointer; font-weight: 600;
 }
-#passer-animation:focus-visible, #fermer-panneau:focus-visible { outline: 3px solid #007aff; outline-offset: 2px; }
 
+/* La fiche : panneau latéral en verre, à droite. */
 #panneau {
-  position: fixed; z-index: 3; inset: 0 0 0 auto;
-  width: min(390px, 92vw); padding: 24px; overflow: auto;
-  background: #fff; box-shadow: -10px 0 30px rgb(0 0 0 / 12%);
+  position: fixed; z-index: 3; top: 12px; right: 12px; bottom: 12px; width: 380px; padding: 22px;
+  overflow: auto; border: 1px solid var(--line); border-radius: 16px;
+  background: var(--verre); box-shadow: var(--ombre); backdrop-filter: blur(14px);
 }
-#panneau h2 { margin: 0 0 12px; }
-#panneau p { margin: 6px 0; }
-#fermer-panneau { float: right; cursor: pointer; }
-
-/* Bouton « Localiser » de la fiche. */
+#panneau h2 { margin: 0 0 12px; font-size: 1.2rem; }
+#panneau p { margin: 6px 0; font-size: .92rem; }
+#fermer-panneau {
+  float: right; padding: 6px 12px; border: 1px solid var(--line); border-radius: 999px;
+  background: var(--plot); cursor: pointer; font-size: .85rem;
+}
 #localiser {
-  margin-top: 16px; padding: 10px 18px; border: 0; border-radius: 20px;
-  background: #007aff; color: #fff; cursor: pointer;
+  margin-top: 16px; padding: 10px 20px; border: 0; border-radius: 999px; font-weight: 600;
+  background: var(--brand); color: #fff; cursor: pointer;
 }
-#localiser:disabled { background: #c7c7cc; cursor: default; }
-#localiser:focus-visible { outline: 3px solid #1D1D1F; outline-offset: 2px; }
-#message-localisation { color: #c93400; }
+#localiser:disabled { background: var(--off); cursor: default; }
+#message-localisation { color: var(--warn); }
 
 /* Vue 3D : plein cadre ; la scène apparaît en fondu, la barre et la légende restent nettes. */
 #vue3d { position: fixed; z-index: 10; inset: 0; pointer-events: none; }
-#scene3d { position: absolute; inset: 0; background: #F5F5F7; opacity: 0; }
+#scene3d { position: absolute; inset: 0; background: var(--bg); opacity: 0; }
 #scene3d canvas { display: block; width: 100%; height: 100%; }
 #legende3d {
   position: absolute; left: 50%; bottom: 28px; transform: translateX(-50%);
   margin: 0; padding: 12px 22px; border-radius: 16px; max-width: min(94vw, 900px); text-wrap: balance;
-  background: rgb(255 255 255 / 85%); box-shadow: 0 8px 24px rgb(0 0 0 / 10%);
-  font-size: 1.05rem; text-align: center;
+  background: var(--verre); border: 1px solid var(--line); box-shadow: var(--ombre);
+  backdrop-filter: blur(10px); font-size: 1rem; text-align: center;
 }
 #legende3d:empty { display: none; }
 .barre3d {
   position: absolute; top: 20px; right: 24px; display: flex; gap: 12px; align-items: center;
-  padding: 10px 14px; border-radius: 20px; pointer-events: auto;
-  background: rgb(255 255 255 / 85%); box-shadow: 0 8px 24px rgb(0 0 0 / 10%);
+  padding: 10px 14px; border-radius: 20px; pointer-events: auto; font-size: .9rem;
+  background: var(--verre); border: 1px solid var(--line); box-shadow: var(--ombre);
+  backdrop-filter: blur(10px);
 }
 .barre3d button {
-  padding: 8px 14px; border: 0; border-radius: 16px; background: #1D1D1F; color: #fff; cursor: pointer;
+  padding: 8px 14px; border: 0; border-radius: 999px; background: var(--ink); color: var(--bg);
+  cursor: pointer; font-weight: 600;
 }
-.barre3d button:focus-visible, .barre3d select:focus-visible { outline: 3px solid #007aff; outline-offset: 2px; }
+.barre3d select { padding: 6px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--plot); }
 body.localisation #panneau { visibility: hidden; }
 
 @keyframes pulsation { from { opacity: .55; } to { opacity: 1; } }
+@keyframes clignote { from { opacity: .35; } to { opacity: 1; } }
 @keyframes apparition { from { opacity: 0; } to { opacity: 1; } }
 
 @media (prefers-reduced-motion: reduce) {

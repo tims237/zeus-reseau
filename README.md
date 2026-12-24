@@ -53,6 +53,9 @@ Les phases suivantes : les alertes et la vérification avant clôture (phase 3),
 - **Three.js** r188 (paquet npm `three` 0.188.0, licence MIT) pour la localisation 3D : une copie épinglée est
   dans `zeus_app/web/vendor/` (pas de CDN, pas de Node pour faire tourner l'application), avec sa licence
   dans `zeus_app/web/vendor/LICENSE-three.txt`
+- **Sora** 5.3.1 (paquet npm `@fontsource/sora`, licence SIL OFL 1.1) pour le texte de la page : trois fichiers
+  `woff2` (poids 400, 600, 700) copiés dans `zeus_app/web/vendor/fonts/`, avec la licence
+  (`LICENSE-sora.txt`). Aucune police n'est chargée depuis un site extérieur.
 - Plus tard : networkx, Redis
 
 ## Démarrer

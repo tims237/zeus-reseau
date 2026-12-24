@@ -19,6 +19,7 @@ def test_les_fichiers_de_la_page_sont_servis() -> None:
         for chemin, type_attendu in [
             ("/carte.js", "javascript"),
             ("/comparaison.js", "javascript"),
+            ("/camera.js", "javascript"),
             ("/style.css", "css"),
         ]:
             reponse = client.get(chemin)
@@ -99,6 +100,39 @@ def test_le_dossier_vendor_est_dans_le_paquet() -> None:
 
     pyproject = (Path(__file__).parent.parent / "pyproject.toml").read_text(encoding="utf-8")
     assert '"web/vendor/*"' in pyproject
+    assert '"web/vendor/fonts/*"' in pyproject
+
+
+def test_la_police_sora_est_servie_depuis_le_projet() -> None:
+    with TestClient(demo.app) as client:
+        for poids in ("400", "600", "700"):
+            police = client.get(f"/vendor/fonts/sora-latin-{poids}-normal.woff2")
+            assert police.status_code == 200, poids
+            assert police.content[:4] == b"wOF2", poids  # le début d'un vrai fichier woff2
+        licence = client.get("/vendor/fonts/LICENSE-sora.txt")
+    assert licence.status_code == 200
+    assert "SIL Open Font License" in licence.text
+    css = (DOSSIER_WEB / "style.css").read_text(encoding="utf-8")
+    assert "https://" not in css and "http://" not in css  # aucune police ni image venue d'ailleurs
+    assert "font-display: swap" in css
+    assert "prefers-color-scheme: dark" in css
+
+
+def test_la_page_a_la_barre_les_compteurs_et_les_boutons_de_zoom() -> None:
+    with TestClient(demo.app) as client:
+        page = client.get("/").text
+    for identifiant in [
+        "direct",
+        "kpi-equipements",
+        "kpi-hors-ligne",
+        "kpi-lents",
+        "kpi-sites",
+        "monde",
+        "zoom-plus",
+        "zoom-moins",
+        "zoom-maison",
+    ]:
+        assert f'id="{identifiant}"' in page, identifiant
 
 
 def test_la_demo_a_un_equipement_a_l_emplacement_complet_et_un_incident_avec_port() -> None:
