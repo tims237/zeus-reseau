@@ -21,9 +21,10 @@ import asyncio
 import logging
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
+from datetime import datetime
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Response
 from fastapi.staticfiles import StaticFiles
 
 from briques.b03_supervision import comparer, etat_initial, verifier_seuils
@@ -31,7 +32,7 @@ from zeus_app.analyse import EtatAnalyse, SuiviAnalyse
 from zeus_app.carte import PositionsMemorisees, construire_carte
 from zeus_app.collecte import Progression
 from zeus_app.correlation import correler
-from zeus_core.modeles import Carte, Equipement, EtatReseau, Incident, Lien
+from zeus_core.modeles import Carte, Equipement, EtatReseau, Incident, Intervention, Lien
 
 journal = logging.getLogger("zeus_app.api")
 
@@ -52,6 +53,8 @@ class Memoire:
         # retrouver tout de suite si une panne est déjà notée.
         self.incidents: dict[str, Incident] = {}
         self.historique: list[Incident] = []  # les incidents fermés, du plus ancien au plus récent
+        # Les demandes d'informaticien : id de l'incident -> intervention (une par incident).
+        self.interventions: dict[str, Intervention] = {}
         # Les cases déjà données aux sites et aux équipements : elles rendent la carte stable.
         self.positions = PositionsMemorisees()
 
@@ -82,6 +85,9 @@ class Memoire:
             if est_resolu(incident, nouvelle):
                 ferme = incident.model_copy(update={"clos_le": nouvelle.horodatage})
                 self.historique.append(ferme)
+                demande = self.interventions.get(identifiant)
+                if demande is not None:  # la panne est réglée : la demande est close
+                    self.interventions[identifiant] = demande.model_copy(update={"statut": "close"})
                 del self.incidents[identifiant]
         # Limite connue : on ferme dès la première photo en bon état. Plus tard (phase 3),
         # on attendra plusieurs photos de suite, et la vérification avant clôture.
@@ -285,6 +291,42 @@ def creer_api(
         return construire_carte(
             photo(), memoire.racine, list(memoire.incidents.values()), memoire.positions
         )
+
+    @app.post("/incidents/{incident_id:path}/intervention")
+    def demander_une_intervention(incident_id: str, reponse: Response) -> Intervention:
+        """Enregistre la demande d'envoyer un informaticien pour cet incident (une seule à la fois).
+
+        Rien n'est envoyé à personne : les notifications arriveront avec la phase 3.
+        """
+        incident = memoire.incidents.get(incident_id)
+        if incident is None:
+            raise HTTPException(status_code=404, detail=f"Incident ouvert inconnu : {incident_id}")
+        existante = memoire.interventions.get(incident_id)
+        if existante is not None and existante.statut == "demandee":
+            return existante  # pas de doublon : on renvoie la demande déjà faite (200)
+        equipement = next((e for e in photo().equipements if e.id == incident.equipement_id), None)
+        lieu = equipement.emplacement if equipement else None
+        demande = Intervention(
+            incident_id=incident_id,
+            equipement_id=incident.equipement_id,
+            site=lieu.site if lieu else None,
+            batiment=lieu.batiment if lieu else None,
+            etage=lieu.etage if lieu else None,
+            salle=lieu.salle if lieu else None,
+            baie=lieu.baie if lieu else None,
+            position_u=lieu.position_u if lieu else None,
+            interface=incident.interface,
+            motif=incident.titre or incident.id,
+            demandee_le=datetime.now(),
+        )
+        memoire.interventions[incident_id] = demande
+        reponse.status_code = 201
+        return demande
+
+    @app.get("/interventions")
+    def lire_interventions() -> list[Intervention]:
+        """Les demandes d'informaticien, de la plus récente à la plus ancienne."""
+        return sorted(memoire.interventions.values(), key=lambda i: i.demandee_le, reverse=True)
 
     @app.get("/equipements/{nom}")
     def lire_un_equipement(nom: str) -> Equipement:

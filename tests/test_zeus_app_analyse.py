@@ -121,3 +121,68 @@ def test_sans_analyse_manuelle_la_photo_se_prend_au_demarrage() -> None:
     sonde = FausseSondeLabo()
     with TestClient(creer_api(lambda: collecter(PLAGE, sonde, PHOTO_DE))) as client:
         assert client.get("/carte").status_code == 200
+
+
+def test_une_intervention_se_cree_une_seule_fois_par_incident() -> None:
+    from zeus_app import demo
+
+    with TestClient(demo.app) as client:
+        client.post("/analyse")
+        attendre_la_fin(client)
+        incident = "port:rt-lil/e1-2"  # l'identifiant contient un « / »
+        premiere = client.post(f"/incidents/{incident}/intervention")
+        deuxieme = client.post(f"/incidents/{incident}/intervention")
+        liste = client.get("/interventions").json()
+    assert premiere.status_code == 201
+    assert deuxieme.status_code == 200  # pas de doublon
+    assert deuxieme.json() == premiere.json()
+    assert len(liste) == 1
+    demande = premiere.json()
+    assert demande["statut"] == "demandee"
+    assert demande["equipement_id"] == "rt-lil"
+    assert (demande["site"], demande["etage"], demande["baie"], demande["position_u"]) == (
+        "LIL",
+        1,
+        "B01",
+        20,
+    )
+    assert demande["interface"] == "e1-2"
+    assert demande["motif"] == "Port e1-2 de rt-lil tombé"
+
+
+def test_une_intervention_sur_un_incident_inconnu_donne_404() -> None:
+    with TestClient(api_du_labo()) as client:
+        client.post("/analyse")
+        attendre_la_fin(client)
+        assert client.post("/incidents/nexiste:pas/intervention").status_code == 404
+
+
+def test_l_intervention_devient_close_quand_l_incident_est_resolu() -> None:
+    from datetime import datetime
+
+    from zeus_app.api import Memoire
+    from zeus_core.modeles import Equipement, Incident, Intervention, Releve
+
+    memoire = Memoire("rt-dc")
+    t = datetime(2026, 12, 24, 10, 0)
+    memoire.incidents["equipement:x"] = Incident(
+        id="equipement:x",
+        equipement_id="x",
+        gravite="down",
+        ouvert_le=t,
+        categorie="equipement",
+        titre="x ne répond plus",
+        equipements_touches=["x"],
+    )
+    memoire.interventions["equipement:x"] = Intervention(
+        incident_id="equipement:x", equipement_id="x", motif="x ne répond plus", demandee_le=t
+    )
+    memoire.derniere = EtatReseau(horodatage=t, equipements=[Equipement(id="x", ip="10.0.0.9")])
+    revenu = EtatReseau(
+        horodatage=t.replace(minute=1),
+        equipements=[Equipement(id="x", ip="10.0.0.9")],
+        releves=[Releve(equipement_id="x", horodatage=t.replace(minute=1), repond=True)],
+    )
+    memoire.recevoir(revenu)
+    assert memoire.incidents == {}
+    assert memoire.interventions["equipement:x"].statut == "close"

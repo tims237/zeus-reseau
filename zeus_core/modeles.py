@@ -118,6 +118,28 @@ class Incident(BaseModel):
         return self.clos_le is None
 
 
+class Intervention(BaseModel):
+    """Une demande d'envoyer un informaticien sur place, pour résoudre un incident.
+
+    Elle est seulement ENREGISTRÉE : aucune notification n'est envoyée tant que les alertes
+    (phase 3) n'existent pas.
+    """
+
+    incident_id: str
+    equipement_id: str
+    # Où aller : recopié de l'emplacement de l'équipement au moment de la demande.
+    site: str | None = None
+    batiment: str | None = None
+    etage: int | None = None
+    salle: str | None = None
+    baie: str | None = None
+    position_u: int | None = None
+    interface: str | None = None  # le port en cause, s'il y en a un
+    motif: str  # la phrase de l'incident, par exemple « Port e1-2 de rt-lil tombé »
+    demandee_le: datetime
+    statut: Literal["demandee", "close"] = "demandee"  # « close » quand l'incident est résolu
+
+
 class Releve(BaseModel):
     """Les « constantes » d'un équipement à un instant donné, prises par B3 Supervision."""
 
