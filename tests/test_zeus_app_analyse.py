@@ -10,6 +10,8 @@ from zeus_app.api import creer_api
 from zeus_app.collecte import Progression, collecter
 from zeus_core.modeles import EtatReseau
 
+ACTION = {"X-Zeus-Action": "1"}  # en-tête exigé par les routes POST
+
 
 def api_du_labo(sonde: FausseSondeLabo | None = None):  # type: ignore[no-untyped-def]
     """Une API en mode « analyse manuelle » branchée sur la fausse sonde du labo."""
@@ -48,7 +50,7 @@ def test_avant_l_analyse_la_carte_est_vide_et_repond_503() -> None:
 
 def test_l_analyse_alimente_la_carte_avec_les_phases_reelles() -> None:
     with TestClient(api_du_labo()) as client:
-        assert client.post("/analyse").status_code == 202
+        assert client.post("/analyse", headers=ACTION).status_code == 202
         etat = attendre_la_fin(client)
         carte = client.get("/carte")
     assert etat["terminee"] is True
@@ -63,7 +65,7 @@ def test_l_analyse_alimente_la_carte_avec_les_phases_reelles() -> None:
 def test_la_carte_ne_contient_que_ce_que_l_analyse_a_trouve() -> None:
     attendus = {"rt-lil", "sw-lil", "ap-lil-01", "rt-dc", "172.20.20.6", "sw-tombe"}
     with TestClient(api_du_labo()) as client:
-        client.post("/analyse")
+        client.post("/analyse", headers=ACTION)
         attendre_la_fin(client)
         carte = client.get("/carte").json()
     trouves = {e["id"] for s in carte["sites"] for e in s["equipements"]}
@@ -82,8 +84,8 @@ def test_un_deuxieme_lancement_pendant_l_analyse_est_refuse() -> None:
 
     sonde.etat_interfaces = lente  # type: ignore[method-assign]
     with TestClient(api_du_labo(sonde)) as client:
-        assert client.post("/analyse").status_code == 202
-        assert client.post("/analyse").status_code == 409
+        assert client.post("/analyse", headers=ACTION).status_code == 202
+        assert client.post("/analyse", headers=ACTION).status_code == 409
         assert client.get("/analyse/etat").json()["en_cours"] is True
         attente.set()
         assert attendre_la_fin(client)["terminee"] is True
@@ -91,7 +93,7 @@ def test_un_deuxieme_lancement_pendant_l_analyse_est_refuse() -> None:
 
 def test_un_reseau_muet_donne_une_erreur_claire_et_pas_de_carte() -> None:
     with TestClient(api_du_labo(FausseSondeLabo(tout_eteint=True))) as client:
-        client.post("/analyse")
+        client.post("/analyse", headers=ACTION)
         etat = attendre_la_fin(client)
         carte = client.get("/carte")
     assert etat["terminee"] is False
@@ -107,14 +109,14 @@ def test_une_sonde_qui_plante_donne_un_message_sans_trace() -> None:
 
     sonde.voisins_lldp = plante  # type: ignore[method-assign]
     with TestClient(api_du_labo(sonde)) as client:
-        client.post("/analyse")
+        client.post("/analyse", headers=ACTION)
         etat = attendre_la_fin(client)
     assert etat["erreur"].startswith("L'analyse a échoué")
     assert "secret" not in etat["erreur"]
     assert "Traceback" not in etat["erreur"]
     # on peut relancer : l'erreur n'est pas définitive
     with TestClient(api_du_labo()) as client:
-        assert client.post("/analyse").status_code == 202
+        assert client.post("/analyse", headers=ACTION).status_code == 202
 
 
 def test_sans_analyse_manuelle_la_photo_se_prend_au_demarrage() -> None:
@@ -127,11 +129,11 @@ def test_une_intervention_se_cree_une_seule_fois_par_incident() -> None:
     from zeus_app import demo
 
     with TestClient(demo.app) as client:
-        client.post("/analyse")
+        client.post("/analyse", headers=ACTION)
         attendre_la_fin(client)
         incident = "port:rt-lil/e1-2"  # l'identifiant contient un « / »
-        premiere = client.post(f"/incidents/{incident}/intervention")
-        deuxieme = client.post(f"/incidents/{incident}/intervention")
+        premiere = client.post(f"/incidents/{incident}/intervention", headers=ACTION)
+        deuxieme = client.post(f"/incidents/{incident}/intervention", headers=ACTION)
         liste = client.get("/interventions").json()
     assert premiere.status_code == 201
     assert deuxieme.status_code == 200  # pas de doublon
@@ -152,9 +154,9 @@ def test_une_intervention_se_cree_une_seule_fois_par_incident() -> None:
 
 def test_une_intervention_sur_un_incident_inconnu_donne_404() -> None:
     with TestClient(api_du_labo()) as client:
-        client.post("/analyse")
+        client.post("/analyse", headers=ACTION)
         attendre_la_fin(client)
-        assert client.post("/incidents/nexiste:pas/intervention").status_code == 404
+        assert client.post("/incidents/nexiste:pas/intervention", headers=ACTION).status_code == 404
 
 
 def test_l_intervention_devient_close_quand_l_incident_est_resolu() -> None:
@@ -186,3 +188,11 @@ def test_l_intervention_devient_close_quand_l_incident_est_resolu() -> None:
     memoire.recevoir(revenu)
     assert memoire.incidents == {}
     assert memoire.interventions["equipement:x"].statut == "close"
+
+
+def test_les_routes_post_refusent_une_requete_sans_l_en_tete_de_la_page() -> None:
+    # Une page d'un autre site ne peut pas ajouter cet en-tête : ses requêtes sont refusées.
+    with TestClient(api_du_labo()) as client:
+        assert client.post("/analyse").status_code == 403
+        assert client.get("/analyse/etat").json()["terminee"] is False  # rien n'a démarré
+        assert client.post("/incidents/x/intervention").status_code == 403

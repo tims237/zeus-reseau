@@ -24,7 +24,7 @@ from contextlib import asynccontextmanager
 from datetime import datetime
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException, Response
+from fastapi import Depends, FastAPI, Header, HTTPException, Response
 from fastapi.staticfiles import StaticFiles
 
 from briques.b03_supervision import comparer, etat_initial, verifier_seuils
@@ -133,6 +133,17 @@ def est_resolu(incident: Incident, photo: EtatReseau) -> bool:
         return releve.repond and cpu_ok and latence_ok
 
     return False  # incident créé à la main (sans catégorie) : on ne le ferme jamais tout seul
+
+
+def exiger_action_locale(x_zeus_action: str | None = Header(default=None)) -> None:
+    """Protège les routes qui modifient quelque chose (POST) contre un autre site.
+
+    La page envoie l'en-tête « X-Zeus-Action ». Un autre site ne peut pas l'ajouter sans
+    autorisation (CORS), que cette API ne donne à personne : sa requête est donc refusée.
+    Ce n'est pas une authentification (l'API n'en a pas encore, voir les limites de B11).
+    """
+    if x_zeus_action != "1":
+        raise HTTPException(status_code=403, detail="En-tête X-Zeus-Action manquant")
 
 
 def creer_api(
@@ -244,7 +255,7 @@ def creer_api(
 
     taches: set[asyncio.Task[None]] = set()  # garde une référence : sinon la tâche peut disparaître
 
-    @app.post("/analyse", status_code=202)
+    @app.post("/analyse", status_code=202, dependencies=[Depends(exiger_action_locale)])
     async def lancer_analyse() -> EtatAnalyse:
         """Lance UNE analyse du réseau en arrière-plan ; 409 si une analyse tourne déjà."""
         if not suivi.demarrer():
@@ -292,7 +303,10 @@ def creer_api(
             photo(), memoire.racine, list(memoire.incidents.values()), memoire.positions
         )
 
-    @app.post("/incidents/{incident_id:path}/intervention")
+    @app.post(
+        "/incidents/{incident_id:path}/intervention",
+        dependencies=[Depends(exiger_action_locale)],
+    )
     def demander_une_intervention(incident_id: str, reponse: Response) -> Intervention:
         """Enregistre la demande d'envoyer un informaticien pour cet incident (une seule à la fois).
 

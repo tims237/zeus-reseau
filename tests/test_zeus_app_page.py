@@ -10,10 +10,12 @@ from fastapi.testclient import TestClient
 from zeus_app import demo
 from zeus_app.api import DOSSIER_WEB
 
+ACTION = {"X-Zeus-Action": "1"}  # en-tête exigé par les routes POST
+
 
 def analyser_la_demo(client: TestClient) -> None:
     """Lance l'analyse de la démo (la carte est vide avant) et attend qu'elle soit finie."""
-    client.post("/analyse")  # 409 si une autre tourne déjà : sans importance
+    client.post("/analyse", headers=ACTION)  # 409 si une autre tourne déjà : sans importance
     for _ in range(200):
         if not client.get("/analyse/etat").json()["en_cours"]:
             return
