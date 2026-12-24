@@ -23,7 +23,6 @@ import {
   placerDansParcelle,
   positionVersMonde,
   TAILLE_PARCELLE,
-  zoomPourSite,
 } from './iso.js';
 import { lireVitesse } from './vitesse.js';
 
@@ -432,9 +431,40 @@ export function creerMonde3d({ conteneur, couche, zone, rappels }) {
     demander();
   }
 
+  /**
+   * Cadre toute la parcelle (sol + bâtiment) avec une marge : on projette les 8 coins de la boîte
+   * du site sur les axes de l'écran, puis on choisit le zoom d'après la taille du canvas.
+   */
   const etatSite = (nom) => {
     const s = sites.get(nom);
-    return { x: s.centre.x, y: 0.8, z: s.centre.z, zoom: zoomPourSite(visibleTout) };
+    const nb = s.donnees?.equipements.length ?? 0;
+    const haut = 0.3 + hauteurBatiment(nb) + 0.25;
+    const droite = new THREE.Vector3(dir.z, 0, -dir.x).normalize();
+    const vertical = new THREE.Vector3().crossVectors(dir, droite).normalize();
+    const centre = new THREE.Vector3(s.centre.x, haut / 2, s.centre.z);
+    const demi = TAILLE_PARCELLE / 2;
+    let [minR, maxR, minU, maxU] = [Infinity, -Infinity, Infinity, -Infinity];
+    for (const dx of [-demi, demi]) {
+      for (const dz of [-demi, demi]) {
+        for (const y of [0, haut]) {
+          const d = new THREE.Vector3(s.centre.x + dx, y, s.centre.z + dz).sub(centre);
+          const r = d.dot(droite);
+          const u = d.dot(vertical);
+          [minR, maxR] = [Math.min(minR, r), Math.max(maxR, r)];
+          [minU, maxU] = [Math.min(minU, u), Math.max(maxU, u)];
+        }
+      }
+    }
+    const ratio = largeurPx / hauteurPx;
+    const zoom = Math.min(
+      (visibleTout * ratio) / ((maxR - minR) * 1.2), // marge de 20 % en largeur
+      visibleTout / ((maxU - minU) * 1.35), // un peu plus en hauteur : étiquettes au-dessus
+    );
+    const cible = centre
+      .addScaledVector(droite, (minR + maxR) / 2)
+      .addScaledVector(vertical, (minU + maxU) / 2);
+    const bornes = bornesZoom(visibleTout);
+    return { x: cible.x, y: cible.y, z: cible.z, zoom: borner(zoom, bornes.min, bornes.max) };
   };
 
   function focaliser(nom) {
@@ -634,28 +664,53 @@ export function creerMonde3d({ conteneur, couche, zone, rappels }) {
 
   // ---------- Étiquettes (HTML posé sur la scène) ----------
   const temp = new THREE.Vector3();
-  function placerEtiquette(etiquette, x, y, z, visible) {
-    etiquette.hidden = !visible;
-    if (!visible) return;
+  const PAS_ETIQUETTE_PX = 24; // décalage vertical entre deux étiquettes qui se touchent
+  const rectangles = []; // les étiquettes déjà posées dans cette image : { x0, x1, y0, y1 }
+
+  const seChevauchent = (a, b) => a.x0 < b.x1 && a.x1 > b.x0 && a.y0 < b.y1 && a.y1 > b.y0;
+
+  /** Pose l'étiquette au-dessus du point ; si elle en touche une autre, la monte d'un cran, puis la descend. */
+  function placerEtiquette(etiquette, x, y, z, visible, indispensable = true) {
+    if (!visible) {
+      etiquette.hidden = true;
+      return;
+    }
     temp.set(x, y, z).project(camera);
     const px = (temp.x * 0.5 + 0.5) * largeurPx;
     const py = (-temp.y * 0.5 + 0.5) * hauteurPx;
+    etiquette.hidden = false; // il faut qu'elle soit affichée pour mesurer sa taille
+    const l = etiquette.offsetWidth;
+    const h = etiquette.offsetHeight;
+    for (const cran of [0, -1, 1, -2, 2, -3, 3]) {
+      const dy = cran * PAS_ETIQUETTE_PX;
+      const r = { x0: px - l / 2, x1: px + l / 2, y0: py - h + dy, y1: py + dy };
+      if (rectangles.some((autre) => seChevauchent(r, autre))) continue;
+      rectangles.push(r);
+      etiquette.style.transform = `translate(${px}px, ${py + dy}px) translate(-50%, -100%)`;
+      return;
+    }
+    // Plus de place : une panne reste visible (elle se superpose), le reste est masqué.
+    etiquette.hidden = !indispensable;
     etiquette.style.transform = `translate(${px}px, ${py}px) translate(-50%, -100%)`;
   }
 
   function mettreAJourEtiquettes() {
-    for (const s of sites.values()) {
-      placerEtiquette(s.etiquette, s.centre.x + 5, 0.5, s.centre.z + 5, true);
-      s.etiquette.classList.toggle('actif', siteFocus === s.donnees?.nom);
-    }
-    for (const [id, e] of equipements) {
+    rectangles.length = 0;
+    // Ordre de priorité : pannes, puis sélection et survol, puis le reste ; les sites en dernier.
+    const rang = (id, e) => (e.etat === 'down' ? 0 : id === selection ? 1 : id === survol ? 2 : 3);
+    const liste = [...equipements].sort((a, b) => rang(...a) - rang(...b));
+    for (const [id, e] of liste) {
       const f = formeDuType(e.type);
       const visible =
         e.etat === 'down' || id === survol || id === selection || (siteEtiquete !== null && e.site === siteEtiquete);
       const p = e.groupe.position;
-      placerEtiquette(e.etiquette, p.x, p.y + f.y + f.h + 0.45, p.z, visible);
+      placerEtiquette(e.etiquette, p.x, p.y + f.y + f.h + 0.45, p.z, visible, rang(id, e) < 3);
       e.etiquette.classList.toggle('actif', id === selection);
       e.etiquette.dataset.etat = e.etat;
+    }
+    for (const s of sites.values()) {
+      placerEtiquette(s.etiquette, s.centre.x + 5, 0.5, s.centre.z + 5, true);
+      s.etiquette.classList.toggle('actif', siteFocus === s.donnees?.nom);
     }
   }
 
@@ -712,7 +767,7 @@ export function creerMonde3d({ conteneur, couche, zone, rappels }) {
   appliquerPalette();
   redimensionner();
 
-  return {
+  const api = {
     mettreAJour,
     focaliser,
     retourReseau,
@@ -781,4 +836,6 @@ export function creerMonde3d({ conteneur, couche, zone, rappels }) {
       couche.replaceChildren();
     },
   };
+  conteneur.zeusDiagnostic = api.diagnostic; // lecture seule, pour les essais dans le navigateur
+  return api;
 }
