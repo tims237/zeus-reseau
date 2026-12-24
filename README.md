@@ -50,7 +50,10 @@ Les phases suivantes : les alertes et la vérification avant clôture (phase 3),
 - **FastAPI** et **uvicorn** pour l'API web
 - **pytest, ruff, mypy, pre-commit** pour les tests et la qualité du code
 - **snmpsim** et **Containerlab** (avec Docker, sous WSL2) pour le labo
-- Plus tard : networkx, Redis, Three.js
+- **Three.js** r188 (paquet npm `three` 0.188.0, licence MIT) pour la localisation 3D : une copie épinglée est
+  dans `zeus_app/web/vendor/` (pas de CDN, pas de Node pour faire tourner l'application), avec sa licence
+  dans `zeus_app/web/vendor/LICENSE-three.txt`
+- Plus tard : networkx, Redis
 
 ## Démarrer
 
@@ -95,7 +98,16 @@ Puis ouvrir http://localhost:8000/docs dans le navigateur. Les adresses :
 La page de la carte est servie à la racine : http://localhost:8000/ (sites, équipements, câbles et couleurs
 d'état, avec une fiche au clic sur un équipement ; la page se met à jour toute seule toutes les 5 secondes).
 
-Pour la voir sans réseau ni SNMP, avec un faux réseau en mémoire (une panne et une lenteur) :
+Dans la fiche d'un équipement, le bouton **Localiser** lance la localisation 3D : la carte zoome sur le site,
+puis un plan-séquence en vue éclatée (le toit se soulève, l'étage se détache, la baie s'ouvre, l'équipement
+sort à sa position U, et le port en panne s'allume en rouge s'il y a un incident ouvert). Environ 12 secondes à
+vitesse normale. « Passer » saute à l'état final ; la vitesse (lent, normal, rapide) est retenue dans le
+navigateur ; Échap ou « Retour à la carte » ferme la 3D. Un champ d'emplacement absent (étage, salle, baie, U)
+saute simplement l'étape qui lui correspond. Sans WebGL, un message le dit et la fiche reste.
+Si le système demande moins d'animations, l'état final s'affiche directement.
+
+Pour voir tout cela sans réseau ni SNMP, avec un faux réseau en mémoire (une borne en panne, un switch lent,
+un port tombé sur `rt-lil`, qui a un emplacement complet) :
 
 ```bash
 uvicorn zeus_app.demo:app

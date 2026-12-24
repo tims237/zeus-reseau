@@ -21,7 +21,25 @@
   <aside id="panneau" role="dialog" aria-label="Fiche équipement" hidden>
     <button id="fermer-panneau" type="button">Fermer</button>
     <div id="contenu-fiche"></div>
+    <button id="localiser" type="button" disabled>Localiser</button>
+    <p id="message-localisation" role="status"></p>
   </aside>
+  <!-- La 3D : le canvas est créé par localisation.js ; la légende est lue par les lecteurs d'écran. -->
+  <div id="vue3d" role="dialog" aria-modal="true" aria-label="Localisation 3D" hidden>
+    <div id="scene3d"></div>
+    <p id="legende3d" aria-live="polite"></p>
+    <div class="barre3d">
+      <button id="passer3d" type="button">Passer</button>
+      <label>Vitesse
+        <select id="vitesse3d">
+          <option value="0.5">Lent ×0,5</option>
+          <option value="1">Normal ×1</option>
+          <option value="2">Rapide ×2</option>
+        </select>
+      </label>
+      <button id="retour3d" type="button">Retour à la carte</button>
+    </div>
+  </div>
   <script type="module" src="/carte.js"></script>
 </body>
 </html>

@@ -2,6 +2,7 @@
 // Sécurité : les données de l'API n'entrent dans la page que par textContent et setAttribute,
 // jamais comme du HTML (un test Python le vérifie).
 import { cleCable, comparerCartes } from './comparaison.js';
+import { choisirIncident } from './etapes.js';
 
 const SVG = 'http://www.w3.org/2000/svg';
 const INTERVALLE_MS = 5000;
@@ -20,6 +21,8 @@ const panneau = document.querySelector('#panneau');
 const contenuFiche = document.querySelector('#contenu-fiche');
 const boutonFermer = document.querySelector('#fermer-panneau');
 const boutonPasser = document.querySelector('#passer-animation');
+const boutonLocaliser = document.querySelector('#localiser');
+const messageLocalisation = document.querySelector('#message-localisation');
 
 /** Crée un élément SVG avec ses attributs. */
 function el(nom, attributs = {}) {
@@ -41,6 +44,8 @@ const cablesAffiches = new Map(); // clé -> line
 
 let carteActuelle = null;
 let empreinteActuelle = '';
+let viewBoxNormale = '0 0 100 100'; // la vue qui montre toute la carte
+let vueZoomee = false; // vrai pendant une localisation : le zoom garde la main sur le viewBox
 let enCours = false;
 let minuteurScan = null;
 
@@ -112,7 +117,8 @@ function creerEquipement(id) {
 /** Applique la carte à l'écran : ajoute, déplace et retire seulement ce qui a changé. */
 function appliquer(carte, diff) {
   const geo = geometrie(carte);
-  svg.setAttribute('viewBox', geo.viewBox);
+  viewBoxNormale = geo.viewBox;
+  if (!vueZoomee) svg.setAttribute('viewBox', geo.viewBox); // pas pendant un zoom de localisation
 
   for (const nom of diff.sites.retires) {
     sitesAffiches.get(nom)?.g.remove();
@@ -129,6 +135,7 @@ function appliquer(carte, diff) {
     const nom = bloc.site.nom;
     const entree = sitesAffiches.get(nom) ?? creerSite(nom);
     sitesAffiches.set(nom, entree);
+    entree.rect = { x: bloc.x, y: bloc.y, l: bloc.largeur, h: bloc.hauteur };
     entree.fond.setAttribute('x', bloc.x);
     entree.fond.setAttribute('y', bloc.y);
     entree.fond.setAttribute('width', bloc.largeur);
@@ -208,6 +215,7 @@ function finirScan() {
 let idFicheOuverte = null;
 let jetonFiche = 0;
 let declencheur = null;
+let ficheCourante = null; // la fiche complète de l'équipement ouvert (null tant qu'elle charge)
 
 /** Ajoute une ligne « Nom : valeur » dans la fiche (textContent uniquement). */
 function ajouterLigne(libelle, valeur) {
@@ -220,6 +228,9 @@ function ajouterLigne(libelle, valeur) {
 
 /** Remplit la fiche. `fiche` vaut null tant que le détail n'est pas arrivé. */
 function afficherFiche(id, fiche, message) {
+  ficheCourante = fiche;
+  boutonLocaliser.disabled = fiche === null; // « Localiser » a besoin de l'emplacement de la fiche
+  messageLocalisation.textContent = '';
   const donnees = equipementsAffiches.get(id)?.donnees;
   const emplacement = fiche?.emplacement ?? null;
   contenuFiche.replaceChildren();
@@ -319,6 +330,59 @@ async function charger() {
   }
 }
 
+// ---------- Localisation 3D ----------
+
+/** La carte vue par la localisation : zoom sur un site (p de 0 à 1), puis retour à la vue entière. */
+const vue2d = {
+  zoomer(nomSite, p) {
+    const bloc = sitesAffiches.get(nomSite)?.rect;
+    if (!bloc) return;
+    vueZoomee = true;
+    const [x, y, l, h] = viewBoxNormale.split(' ').map(Number);
+    const marge = 30;
+    const cible = [bloc.x - marge, bloc.y - marge, bloc.l + 2 * marge, bloc.h + 2 * marge];
+    const vue = [x, y, l, h].map((depart, i) => depart + (cible[i] - depart) * p);
+    svg.setAttribute('viewBox', vue.join(' '));
+  },
+  reinitialiser() {
+    vueZoomee = false;
+    svg.setAttribute('viewBox', viewBoxNormale);
+  },
+};
+
+/** « Localiser » : cherche l'incident de port éventuel, puis charge et lance la 3D à la demande. */
+async function localiser() {
+  if (!ficheCourante || idFicheOuverte === null) return;
+  const id = idFicheOuverte;
+  messageLocalisation.textContent = '';
+  let incident = null;
+  try {
+    const reponse = await fetch('/incidents', { cache: 'no-store' });
+    if (reponse.ok) incident = choisirIncident(await reponse.json(), id);
+  } catch {
+    // sans la liste des incidents, on localise quand même, sans surbrillance de port
+  }
+  try {
+    const { lancerLocalisation } = await import('./localisation.js'); // Three.js ne charge qu'ici
+    const resultat = lancerLocalisation({
+      equipementId: id,
+      etat: equipementsAffiches.get(id)?.donnees?.etat,
+      emplacement: ficheCourante?.emplacement ?? null,
+      incident,
+      vue2d,
+      declencheur: boutonLocaliser,
+    });
+    if (resultat.ok) return;
+    messageLocalisation.textContent =
+      resultat.raison === 'emplacement-inconnu'
+        ? "Emplacement inconnu : impossible de localiser cet équipement."
+        : "La 3D n'est pas disponible sur cet appareil";
+  } catch {
+    messageLocalisation.textContent = "La 3D n'est pas disponible sur cet appareil";
+  }
+}
+
+boutonLocaliser.addEventListener('click', () => void localiser());
 boutonPasser.addEventListener('click', finirScan);
 boutonFermer.addEventListener('click', fermerPanneau);
 document.addEventListener('keydown', (evenement) => {

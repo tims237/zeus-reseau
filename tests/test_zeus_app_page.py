@@ -62,8 +62,55 @@ def test_les_incidents_de_la_demo_restent_ouverts() -> None:
         client.get("/carte")
         ouverts = {incident["id"] for incident in client.get("/incidents").json()}
         fermes = client.get("/incidents/historique").json()
-    assert ouverts == {"equipement:ap-lil-02", "lenteur:sw-par"}
+    assert ouverts == {"equipement:ap-lil-02", "lenteur:sw-par", "port:rt-lil/e1-2"}
     assert fermes == []
+
+
+def test_les_fichiers_de_la_localisation_3d_sont_servis() -> None:
+    with TestClient(demo.app) as client:
+        for chemin in [
+            "/localisation.js",
+            "/etapes.js",
+            "/vendor/three.module.min.js",
+            "/vendor/three.core.min.js",
+        ]:
+            reponse = client.get(chemin)
+            assert reponse.status_code == 200, chemin
+            assert "javascript" in reponse.headers["content-type"], chemin
+        licence = client.get("/vendor/LICENSE-three.txt")
+    assert licence.status_code == 200
+    assert "MIT License" in licence.text
+    assert "0.188.0" in licence.text  # la version épinglée est notée
+
+
+def test_three_est_importe_depuis_vendor_et_jamais_depuis_un_cdn() -> None:
+    for fichier in DOSSIER_WEB.glob("*.js"):
+        texte = fichier.read_text(encoding="utf-8")
+        assert "http://" not in texte.replace("http://www.w3.org/2000/svg", ""), fichier.name
+        assert "https://" not in texte, fichier.name
+    # Les deux fichiers de Three.js se trouvent bien l'un l'autre.
+    module = (DOSSIER_WEB / "vendor" / "three.module.min.js").read_text(encoding="utf-8")
+    assert 'from"./three.core.min.js"' in module
+    assert 'from"./three.core.js"' not in module
+
+
+def test_le_dossier_vendor_est_dans_le_paquet() -> None:
+    from pathlib import Path
+
+    pyproject = (Path(__file__).parent.parent / "pyproject.toml").read_text(encoding="utf-8")
+    assert '"web/vendor/*"' in pyproject
+
+
+def test_la_demo_a_un_equipement_a_l_emplacement_complet_et_un_incident_avec_port() -> None:
+    with TestClient(demo.app) as client:
+        fiche = client.get("/equipements/rt-lil").json()
+        incidents = client.get("/incidents").json()
+    emplacement = fiche["emplacement"]
+    for champ in ["site", "batiment", "etage", "salle", "baie", "position_u"]:
+        assert emplacement[champ] is not None, champ
+    incident = next(i for i in incidents if i["equipement_id"] == "rt-lil")
+    assert incident["interface"] == "e1-2"
+    assert incident["clos_le"] is None
 
 
 def test_la_page_n_utilise_jamais_innerhtml() -> None:
