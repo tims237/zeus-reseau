@@ -50,7 +50,8 @@ Les phases suivantes : les alertes et la vérification avant clôture (phase 3),
 - **FastAPI** et **uvicorn** pour l'API web
 - **pytest, ruff, mypy, pre-commit** pour les tests et la qualité du code
 - **snmpsim** et **Containerlab** (avec Docker, sous WSL2) pour le labo
-- **Three.js** r188 (paquet npm `three` 0.188.0, licence MIT) pour la localisation 3D : une copie épinglée est
+- **Three.js** r188 (paquet npm `three` 0.188.0, licence MIT) pour la carte 3D isométrique (`monde3d.js`, caméra
+  orthographique, rendu à la demande ; la carte SVG sert de secours sans WebGL) et pour la localisation 3D : une copie épinglée est
   dans `zeus_app/web/vendor/` (pas de CDN, pas de Node pour faire tourner l'application), avec sa licence
   dans `zeus_app/web/vendor/LICENSE-three.txt`
 - **Sora** 5.3.1 (paquet npm `@fontsource/sora`, licence SIL OFL 1.1) pour le texte de la page : trois fichiers

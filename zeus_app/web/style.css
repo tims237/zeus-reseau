@@ -76,6 +76,28 @@ h1 { margin: 0; font-size: 1.15rem; font-weight: 700; letter-spacing: -.01em; }
 }
 .zoom button:hover { background: var(--bg); }
 
+/* La carte 3D : canvas plein cadre, étiquettes (boutons) posées dessus par monde3d.js. */
+#scene-monde { position: absolute; inset: 0; }
+#scene-monde canvas { display: block; width: 100%; height: 100%; touch-action: none; cursor: grab; }
+#scene-monde canvas.deplacement { cursor: grabbing; }
+#etiquettes3d { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
+.etiquette {
+  position: absolute; left: 0; top: 0; pointer-events: auto; cursor: pointer; white-space: nowrap;
+  padding: 3px 10px; border: 1px solid var(--line); border-radius: 999px; font-size: .75rem; font-weight: 600;
+  color: var(--ink); background: var(--verre); backdrop-filter: blur(8px); box-shadow: var(--ombre);
+}
+.etiquette-site { font-size: .85rem; padding: 4px 14px; }
+.etiquette:hover, .etiquette.actif { border-color: var(--brand); }
+.etiquette[data-etat="down"] { border-color: var(--down); color: var(--down); }
+.etiquette[data-etat="lent"] { border-color: var(--warn); }
+#retour-reseau, #reglage-vitesse {
+  position: absolute; z-index: 1; padding: 8px 14px; border: 1px solid var(--line); border-radius: 999px;
+  background: var(--verre); box-shadow: var(--ombre); backdrop-filter: blur(10px); font-size: .85rem;
+}
+#retour-reseau { left: 16px; top: 16px; cursor: pointer; font-weight: 600; }
+#reglage-vitesse { left: 16px; bottom: 16px; display: flex; align-items: center; gap: 8px; }
+#reglage-vitesse select { border: 0; background: transparent; }
+
 /* Blocs de sites, équipements, câbles : couleurs prises dans la palette. */
 .couche-sites rect { fill: var(--bg); stroke: var(--line); stroke-width: 1.5; }
 .nom-site { fill: var(--ink); font-size: 20px; font-weight: 600; }

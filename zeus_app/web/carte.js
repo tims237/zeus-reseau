@@ -4,6 +4,7 @@
 import { brancherCamera, interpoler, recentrer } from './camera.js';
 import { cleCable, comparerCartes } from './comparaison.js';
 import { choisirIncident } from './etapes.js';
+import { ecrireVitesse, lireVitesse } from './vitesse.js';
 
 const SVG = 'http://www.w3.org/2000/svg';
 const INTERVALLE_MS = 5000;
@@ -50,18 +51,50 @@ let empreinteActuelle = '';
 let boiteMonde = null; // la boîte du monde qui contient toute la carte : { x, y, largeur, hauteur }
 let enCours = false;
 
-// La caméra : glisser, molette, pincement, clavier et boutons + − ⌂ (voir camera.js).
-const camera = brancherCamera({
-  svg,
-  monde,
-  zone: document.querySelector('#zone-carte'),
-  boutons: {
-    plus: document.querySelector('#zoom-plus'),
-    moins: document.querySelector('#zoom-moins'),
-    maison: document.querySelector('#zoom-maison'),
-  },
-  lireBoite: () => boiteMonde,
-});
+const zone = document.querySelector('#zone-carte');
+const boutonRetourReseau = document.querySelector('#retour-reseau');
+const donneesEq = new Map(); // id -> les données de l'équipement dans la dernière carte reçue
+const boutonsZoom = {
+  plus: document.querySelector('#zoom-plus'),
+  moins: document.querySelector('#zoom-moins'),
+  maison: document.querySelector('#zoom-maison'),
+};
+
+// La carte 3D isométrique (monde3d.js). Sans WebGL, on garde la carte SVG, qui reste le secours.
+let monde3d = null;
+try {
+  const { creerMonde3d } = await import('./monde3d.js');
+  monde3d = creerMonde3d({
+    conteneur: document.querySelector('#scene-monde'),
+    couche: document.querySelector('#etiquettes3d'),
+    zone,
+    rappels: {
+      equipement: (id) => void ouvrirFiche(id),
+      site: (nom) => monde3d?.focaliser(nom),
+      focus: (nom) => {
+        boutonRetourReseau.hidden = nom === null;
+      },
+    },
+  });
+} catch {
+  monde3d = null;
+}
+
+// La caméra de la carte SVG : glisser, molette, pincement, clavier et boutons + − ⌂ (voir camera.js).
+let camera = null;
+if (monde3d) {
+  svg.hidden = true;
+  for (const id of ['#scene-monde', '#etiquettes3d', '#reglage-vitesse']) document.querySelector(id).hidden = false;
+  boutonsZoom.plus.addEventListener('click', () => monde3d.zoomer(1.25));
+  boutonsZoom.moins.addEventListener('click', () => monde3d.zoomer(1 / 1.25));
+  boutonsZoom.maison.addEventListener('click', () => monde3d.recentrer());
+  boutonRetourReseau.addEventListener('click', () => monde3d.retourReseau());
+  const choixVitesse = document.querySelector('#vitesse-carte');
+  choixVitesse.value = lireVitesse();
+  choixVitesse.addEventListener('change', () => ecrireVitesse(choixVitesse.value));
+} else {
+  camera = brancherCamera({ svg, monde, zone, boutons: boutonsZoom, lireBoite: () => boiteMonde });
+}
 let minuteurScan = null;
 
 // ---------- Géométrie ----------
@@ -131,6 +164,14 @@ function creerEquipement(id) {
 
 /** Applique la carte à l'écran : ajoute, déplace et retire seulement ce qui a changé. */
 function appliquer(carte, diff) {
+  donneesEq.clear();
+  for (const site of carte.sites) for (const e of site.equipements) donneesEq.set(e.id, e);
+  if (idFicheOuverte !== null && !donneesEq.has(idFicheOuverte)) fermerPanneau();
+  if (monde3d) {
+    monde3d.mettreAJour(carte, diff, carteActuelle === null);
+    return;
+  }
+
   const geo = geometrie(carte);
   const premiere = boiteMonde === null;
   boiteMonde = geo.boite;
@@ -247,7 +288,7 @@ function afficherFiche(id, fiche, message) {
   ficheCourante = fiche;
   boutonLocaliser.disabled = fiche === null; // « Localiser » a besoin de l'emplacement de la fiche
   messageLocalisation.textContent = '';
-  const donnees = equipementsAffiches.get(id)?.donnees;
+  const donnees = donneesEq.get(id);
   const emplacement = fiche?.emplacement ?? null;
   contenuFiche.replaceChildren();
   const titre = document.createElement('h2');
@@ -279,6 +320,7 @@ async function ouvrirFiche(id) {
   idFicheOuverte = id;
   panneau.setAttribute('aria-labelledby', 'titre-fiche');
   panneau.hidden = false;
+  monde3d?.selectionner(id);
   afficherFiche(id, null, 'Chargement de la fiche…');
   boutonFermer.focus();
   try {
@@ -296,6 +338,7 @@ function fermerPanneau() {
   jetonFiche += 1;
   idFicheOuverte = null;
   panneau.hidden = true;
+  monde3d?.selectionner(null);
   if (declencheur && declencheur.isConnected) declencheur.focus();
   declencheur = null;
 }
@@ -352,7 +395,7 @@ async function charger() {
     const nouvelle = empreinte(carte);
     if (carteActuelle === null) {
       appliquer(carte, comparerCartes(CARTE_VIDE, carte));
-      demarrerScan();
+      if (!monde3d) demarrerScan(); // la carte 3D a son propre scan d'arrivée
     } else if (nouvelle !== empreinteActuelle) {
       appliquer(carte, comparerCartes(carteActuelle, carte));
     }
@@ -373,7 +416,7 @@ async function charger() {
  * à la vue que l'utilisateur avait avant.
  */
 let etatAvantZoom = null;
-const vue2d = {
+const vue2dSvg = {
   zoomer(nomSite, p) {
     const bloc = sitesAffiches.get(nomSite)?.rect;
     if (!bloc) return;
@@ -388,6 +431,7 @@ const vue2d = {
     etatAvantZoom = null;
   },
 };
+const vue2d = monde3d ? monde3d.vueLocalisation : vue2dSvg;
 
 /** « Localiser » : cherche l'incident de port éventuel, puis charge et lance la 3D à la demande. */
 async function localiser() {
@@ -405,7 +449,7 @@ async function localiser() {
     const { lancerLocalisation } = await import('./localisation.js'); // Three.js ne charge qu'ici
     const resultat = lancerLocalisation({
       equipementId: id,
-      etat: equipementsAffiches.get(id)?.donnees?.etat,
+      etat: donneesEq.get(id)?.etat,
       emplacement: ficheCourante?.emplacement ?? null,
       incident,
       vue2d,
@@ -422,10 +466,12 @@ async function localiser() {
 }
 
 boutonLocaliser.addEventListener('click', () => void localiser());
-boutonPasser.addEventListener('click', finirScan);
+boutonPasser.addEventListener('click', () => (monde3d ? monde3d.finirAnimations() : finirScan()));
 boutonFermer.addEventListener('click', fermerPanneau);
 document.addEventListener('keydown', (evenement) => {
-  if (evenement.key === 'Escape' && !panneau.hidden) fermerPanneau();
+  if (evenement.key !== 'Escape') return;
+  if (!panneau.hidden) fermerPanneau();
+  else if (monde3d?.siteFocus()) monde3d.retourReseau(); // Échap : fiche d'abord, puis retour au réseau
 });
 
 void charger();

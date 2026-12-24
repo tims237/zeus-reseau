@@ -32,6 +32,18 @@
   <main id="zone-carte" tabindex="0" aria-label="Carte du réseau : flèches pour déplacer, plus et moins pour zoomer, zéro pour recentrer">
     <!-- role="group" et non "img" : un « img » cacherait les boutons des équipements. -->
     <svg id="carte" xmlns="http://www.w3.org/2000/svg" role="group" aria-label="Carte 2D du réseau"><g id="monde"></g></svg>
+    <!-- La carte 3D (monde3d.js) : le canvas, puis les étiquettes (des boutons) posées dessus.
+         Cachée tant que WebGL n'est pas confirmé ; sinon la carte SVG ci-dessus fait le secours. -->
+    <div id="scene-monde" hidden></div>
+    <div id="etiquettes3d" hidden></div>
+    <button id="retour-reseau" type="button" hidden>← Retour au réseau</button>
+    <label id="reglage-vitesse" hidden>Vitesse
+      <select id="vitesse-carte">
+        <option value="0.5">Lent ×0,5</option>
+        <option value="1">Normal ×1</option>
+        <option value="2">Rapide ×2</option>
+      </select>
+    </label>
     <div class="zoom" role="group" aria-label="Zoom de la carte">
       <button id="zoom-plus" type="button" aria-label="Zoom avant">+</button>
       <button id="zoom-moins" type="button" aria-label="Zoom arrière">−</button>

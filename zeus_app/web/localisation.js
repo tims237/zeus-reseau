@@ -10,9 +10,7 @@ import {
   legendeFinale,
   nombreEtages,
 } from './etapes.js';
-
-const CLE_VITESSE = 'zeus.vitesse3d';
-const VITESSES = ['0.5', '1', '2'];
+import { ecrireVitesse, lireVitesse } from './vitesse.js';
 
 // Les couleurs viennent des variables CSS (palette claire ou sombre), lues à chaque ouverture.
 let P = null;
@@ -48,22 +46,6 @@ export function localisationActive() {
   return session !== null;
 }
 
-function lireVitesse() {
-  try {
-    const v = window.localStorage.getItem(CLE_VITESSE);
-    return VITESSES.includes(v) ? v : '1';
-  } catch {
-    return '1'; // stockage bloqué : on garde la vitesse normale
-  }
-}
-
-function ecrireVitesse(v) {
-  try {
-    window.localStorage.setItem(CLE_VITESSE, v);
-  } catch {
-    // stockage bloqué : la vitesse ne sera pas retenue, ce n'est pas grave
-  }
-}
 
 const borne = (x) => Math.min(1, Math.max(0, x));
 const adoucir = (x) => x * x * (3 - 2 * x); // départ et arrivée en douceur

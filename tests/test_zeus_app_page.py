@@ -20,6 +20,9 @@ def test_les_fichiers_de_la_page_sont_servis() -> None:
             ("/carte.js", "javascript"),
             ("/comparaison.js", "javascript"),
             ("/camera.js", "javascript"),
+            ("/monde3d.js", "javascript"),
+            ("/iso.js", "javascript"),
+            ("/vitesse.js", "javascript"),
             ("/style.css", "css"),
         ]:
             reponse = client.get(chemin)
@@ -133,6 +136,20 @@ def test_la_page_a_la_barre_les_compteurs_et_les_boutons_de_zoom() -> None:
         "zoom-maison",
     ]:
         assert f'id="{identifiant}"' in page, identifiant
+
+
+def test_la_page_a_la_carte_3d_et_garde_la_carte_svg_en_secours() -> None:
+    with TestClient(demo.app) as client:
+        page = client.get("/").text
+    for identifiant in ["scene-monde", "etiquettes3d", "retour-reseau", "vitesse-carte", "carte"]:
+        assert f'id="{identifiant}"' in page, identifiant
+    # La carte SVG n'est pas supprimée : elle sert de secours sans WebGL.
+    assert "brancherCamera" in (DOSSIER_WEB / "carte.js").read_text(encoding="utf-8")
+
+
+def test_la_carte_3d_importe_three_depuis_vendor() -> None:
+    texte = (DOSSIER_WEB / "monde3d.js").read_text(encoding="utf-8")
+    assert "from './vendor/three.module.min.js'" in texte
 
 
 def test_la_demo_a_un_equipement_a_l_emplacement_complet_et_un_incident_avec_port() -> None:
