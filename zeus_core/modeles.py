@@ -155,3 +155,32 @@ class EtatReseau(BaseModel):
     equipements: list[Equipement] = Field(default_factory=list)  # trouvés par B1
     liens: list[Lien] = Field(default_factory=list)  # trouvés par B2
     releves: list[Releve] = Field(default_factory=list)  # pris par B3
+
+
+class EquipementSurCarte(BaseModel):
+    """Un équipement tel que la carte le dessine : où il est, et de quelle couleur."""
+
+    id: str  # son nom, par exemple « rt-lil »
+    type: TypeEquipement  # sa famille : routeur, switch, borne wifi…
+    position: Position  # sa case dans son site (ligne = profondeur dans l'arbre des câbles)
+    # L'état donne la couleur : ok = vert, lent = orange, down = rouge.
+    etat: Literal["ok", "lent", "down"]
+
+
+class SiteSurCarte(BaseModel):
+    """Un site (une ville, un bâtiment) avec ses équipements."""
+
+    nom: str  # par exemple « LIL » ; « inconnu » pour les équipements sans emplacement
+    position: Position  # sa case sur la grille de la carte ; (0, 0) = le site de la racine
+    equipements: list[EquipementSurCarte]
+
+
+class Carte(BaseModel):
+    """Tout ce qu'il faut pour dessiner la carte, calculé côté serveur.
+
+    La page web ne calcule aucune position : elle dessine ce que cette carte lui donne.
+    """
+
+    horodatage: datetime  # l'heure de la photo d'où vient la carte
+    sites: list[SiteSurCarte]
+    liens: list[Lien]  # les câbles, pour tracer les traits entre équipements
