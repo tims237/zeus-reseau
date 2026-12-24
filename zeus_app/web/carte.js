@@ -1,0 +1,329 @@
+// Page 2D de la carte : lit /carte toutes les 5 s et dessine sites, équipements et câbles.
+// Sécurité : les données de l'API n'entrent dans la page que par textContent et setAttribute,
+// jamais comme du HTML (un test Python le vérifie).
+import { cleCable, comparerCartes } from './comparaison.js';
+
+const SVG = 'http://www.w3.org/2000/svg';
+const INTERVALLE_MS = 5000;
+const DUREE_SCAN_MS = 1600;
+const PAS_H = 360; // largeur minimale d'une case de site
+const PAS_V = 300; // hauteur minimale d'une case de site
+const ECART_COL = 90; // distance entre deux colonnes d'équipements
+const ECART_LIG = 80; // distance entre deux lignes d'équipements
+const LIBELLE_ETAT = { ok: 'normal', lent: 'lent', down: 'hors ligne' };
+const CARTE_VIDE = { sites: [], liens: [] };
+
+const svg = document.querySelector('#carte');
+const statut = document.querySelector('#statut');
+const horodatage = document.querySelector('#horodatage');
+const panneau = document.querySelector('#panneau');
+const contenuFiche = document.querySelector('#contenu-fiche');
+const boutonFermer = document.querySelector('#fermer-panneau');
+const boutonPasser = document.querySelector('#passer-animation');
+
+/** Crée un élément SVG avec ses attributs. */
+function el(nom, attributs = {}) {
+  const noeud = document.createElementNS(SVG, nom);
+  for (const [cle, valeur] of Object.entries(attributs)) noeud.setAttribute(cle, String(valeur));
+  return noeud;
+}
+
+// Trois couches : les câbles passent sous les équipements, les sites sont au fond.
+const coucheSites = el('g', { class: 'couche-sites' });
+const coucheCables = el('g', { class: 'couche-cables' });
+const coucheEquipements = el('g', { class: 'couche-equipements' });
+svg.append(coucheSites, coucheCables, coucheEquipements);
+
+// Éléments affichés, retrouvés par identifiant.
+const sitesAffiches = new Map(); // nom -> { g, fond, titre }
+const equipementsAffiches = new Map(); // id -> { g, texteEtat, donnees }
+const cablesAffiches = new Map(); // clé -> line
+
+let carteActuelle = null;
+let empreinteActuelle = '';
+let enCours = false;
+let minuteurScan = null;
+
+// ---------- Géométrie ----------
+
+/** Taille et position de chaque bloc de site, et zone visible (viewBox). */
+function geometrie(carte) {
+  const blocs = carte.sites.map((site) => {
+    const colMax = Math.max(0, ...site.equipements.map((e) => Math.abs(e.position.colonne)));
+    const ligMax = Math.max(0, ...site.equipements.map((e) => e.position.ligne));
+    return {
+      site,
+      largeur: Math.max(PAS_H - 20, 2 * colMax * ECART_COL + 120),
+      hauteur: 140 + ligMax * ECART_LIG,
+    };
+  });
+  // Le pas s'agrandit si un bloc est plus grand, pour qu'aucun ne chevauche son voisin.
+  const pasH = Math.max(PAS_H, ...blocs.map((b) => b.largeur + 20));
+  const pasV = Math.max(PAS_V, ...blocs.map((b) => b.hauteur + 20));
+  for (const b of blocs) {
+    b.x = b.site.position.colonne * pasH;
+    b.y = b.site.position.ligne * pasV;
+  }
+  const marge = 20;
+  const xs = blocs.flatMap((b) => [b.x, b.x + b.largeur]);
+  const ys = blocs.flatMap((b) => [b.y, b.y + b.hauteur]);
+  const minX = Math.min(0, ...xs) - marge;
+  const minY = Math.min(0, ...ys) - marge;
+  const maxX = Math.max(PAS_H, ...xs) + marge;
+  const maxY = Math.max(PAS_V, ...ys) + marge;
+  return { blocs, viewBox: `${minX} ${minY} ${maxX - minX} ${maxY - minY}` };
+}
+
+// ---------- Création des éléments ----------
+
+/** Un bloc de site : un fond arrondi et son nom. */
+function creerSite(nom) {
+  const g = el('g', { 'data-site': nom });
+  const fond = el('rect', { rx: 20 });
+  const titre = el('text', { class: 'nom-site' });
+  titre.textContent = nom;
+  g.append(fond, titre);
+  coucheSites.append(g);
+  return { g, fond, titre };
+}
+
+/** Un équipement : un rond coloré, son nom, son état écrit, accessible au clavier. */
+function creerEquipement(id) {
+  const g = el('g', { class: 'equipement', role: 'button', tabindex: '0', 'data-id': id });
+  const rond = el('circle', { r: 16 });
+  const nom = el('text', { y: 36, 'text-anchor': 'middle' });
+  nom.textContent = id;
+  const texteEtat = el('text', { class: 'texte-etat', y: 52, 'text-anchor': 'middle' });
+  g.append(rond, nom, texteEtat);
+  const entree = { g, texteEtat, donnees: null };
+  g.addEventListener('click', () => ouvrirFiche(id));
+  g.addEventListener('keydown', (evenement) => {
+    if (evenement.key === 'Enter' || evenement.key === ' ') {
+      evenement.preventDefault();
+      ouvrirFiche(id);
+    }
+  });
+  coucheEquipements.append(g);
+  return entree;
+}
+
+// ---------- Mise à jour par identifiant ----------
+
+/** Applique la carte à l'écran : ajoute, déplace et retire seulement ce qui a changé. */
+function appliquer(carte, diff) {
+  const geo = geometrie(carte);
+  svg.setAttribute('viewBox', geo.viewBox);
+
+  for (const nom of diff.sites.retires) {
+    sitesAffiches.get(nom)?.g.remove();
+    sitesAffiches.delete(nom);
+  }
+  for (const id of diff.equipements.retires) {
+    equipementsAffiches.get(id)?.g.remove();
+    equipementsAffiches.delete(id);
+    if (idFicheOuverte === id) fermerPanneau();
+  }
+
+  const points = new Map(); // id -> centre du rond
+  for (const bloc of geo.blocs) {
+    const nom = bloc.site.nom;
+    const entree = sitesAffiches.get(nom) ?? creerSite(nom);
+    sitesAffiches.set(nom, entree);
+    entree.fond.setAttribute('x', bloc.x);
+    entree.fond.setAttribute('y', bloc.y);
+    entree.fond.setAttribute('width', bloc.largeur);
+    entree.fond.setAttribute('height', bloc.hauteur);
+    entree.titre.setAttribute('x', bloc.x + 22);
+    entree.titre.setAttribute('y', bloc.y + 38);
+
+    for (const e of bloc.site.equipements) {
+      const x = bloc.x + bloc.largeur / 2 + e.position.colonne * ECART_COL;
+      const y = bloc.y + 70 + e.position.ligne * ECART_LIG;
+      points.set(e.id, { x, y, site: nom });
+      const equipement = equipementsAffiches.get(e.id) ?? creerEquipement(e.id);
+      equipementsAffiches.set(e.id, equipement);
+      equipement.donnees = e;
+      equipement.g.setAttribute('transform', `translate(${x} ${y})`);
+      equipement.g.setAttribute('class', `equipement etat-${e.etat}`);
+      equipement.g.setAttribute(
+        'aria-label',
+        `${e.id}, ${e.type}, état ${LIBELLE_ETAT[e.etat] ?? e.etat}`,
+      );
+      equipement.texteEtat.textContent = e.etat === 'ok' ? '' : (LIBELLE_ETAT[e.etat] ?? e.etat);
+    }
+  }
+
+  // Câbles : seulement ceux dont les deux bouts sont dessinés.
+  const voulus = new Map();
+  for (const lien of carte.liens) {
+    const a = points.get(lien.equipement_a);
+    const b = points.get(lien.equipement_b);
+    if (a && b) voulus.set(cleCable(lien), { a, b });
+  }
+  // Un câble entre deux sites est courbé : droit, il passerait derrière les équipements
+  // de l'autre site et ferait croire à une chaîne.
+  const trace = ({ a, b }) => {
+    if (a.site === b.site) return `M ${a.x} ${a.y} L ${b.x} ${b.y}`;
+    const dx = b.x - a.x;
+    const dy = b.y - a.y;
+    const cx = (a.x + b.x) / 2 - dy * 0.2;
+    const cy = (a.y + b.y) / 2 + dx * 0.2;
+    return `M ${a.x} ${a.y} Q ${cx} ${cy} ${b.x} ${b.y}`;
+  };
+  for (const [cle, ligne] of cablesAffiches) {
+    if (!voulus.has(cle)) {
+      ligne.remove();
+      cablesAffiches.delete(cle);
+    }
+  }
+  for (const [cle, cable] of voulus) {
+    let chemin = cablesAffiches.get(cle);
+    if (!chemin) {
+      chemin = el('path', { class: 'cable' });
+      coucheCables.append(chemin);
+      cablesAffiches.set(cle, chemin);
+    }
+    chemin.setAttribute('d', trace(cable));
+  }
+}
+
+// ---------- Animation d'arrivée (premier chargement seulement) ----------
+
+/** Lance le scan : sites, puis équipements, puis câbles (le CSS règle les délais). */
+function demarrerScan() {
+  svg.classList.add('scan');
+  boutonPasser.hidden = false;
+  minuteurScan = window.setTimeout(finirScan, DUREE_SCAN_MS);
+}
+
+/** Termine le scan tout de suite (bouton « Passer l'animation » ou fin du délai). */
+function finirScan() {
+  window.clearTimeout(minuteurScan);
+  svg.classList.remove('scan');
+  boutonPasser.hidden = true;
+}
+
+// ---------- Fiche d'un équipement ----------
+
+let idFicheOuverte = null;
+let jetonFiche = 0;
+let declencheur = null;
+
+/** Ajoute une ligne « Nom : valeur » dans la fiche (textContent uniquement). */
+function ajouterLigne(libelle, valeur) {
+  const p = document.createElement('p');
+  const forte = document.createElement('strong');
+  forte.textContent = `${libelle} : `;
+  p.append(forte, document.createTextNode(valeur ?? '—'));
+  contenuFiche.append(p);
+}
+
+/** Remplit la fiche. `fiche` vaut null tant que le détail n'est pas arrivé. */
+function afficherFiche(id, fiche, message) {
+  const donnees = equipementsAffiches.get(id)?.donnees;
+  const emplacement = fiche?.emplacement ?? null;
+  contenuFiche.replaceChildren();
+  const titre = document.createElement('h2');
+  titre.id = 'titre-fiche';
+  titre.textContent = id;
+  contenuFiche.append(titre);
+  if (message) {
+    const p = document.createElement('p');
+    p.textContent = message;
+    contenuFiche.append(p);
+  }
+  ajouterLigne('Nom', id);
+  ajouterLigne('Type', fiche?.type ?? donnees?.type);
+  ajouterLigne('Modèle', fiche?.modele);
+  ajouterLigne('IP', fiche?.ip);
+  ajouterLigne('État', donnees ? (LIBELLE_ETAT[donnees.etat] ?? donnees.etat) : null);
+  ajouterLigne('Site', emplacement?.site);
+  ajouterLigne('Bâtiment', emplacement?.batiment);
+  ajouterLigne('Étage', emplacement?.etage);
+  ajouterLigne('Salle', emplacement?.salle);
+  ajouterLigne('Baie', emplacement?.baie);
+  ajouterLigne('U', emplacement?.position_u);
+}
+
+/** Ouvre le panneau tout de suite avec ce qu'on sait, puis charge la fiche complète. */
+async function ouvrirFiche(id) {
+  const jeton = ++jetonFiche;
+  declencheur = document.activeElement;
+  idFicheOuverte = id;
+  panneau.setAttribute('aria-labelledby', 'titre-fiche');
+  panneau.hidden = false;
+  afficherFiche(id, null, 'Chargement de la fiche…');
+  boutonFermer.focus();
+  try {
+    const reponse = await fetch(`/equipements/${encodeURIComponent(id)}`);
+    if (!reponse.ok) throw new Error(`Fiche : ${reponse.status}`);
+    const fiche = await reponse.json();
+    if (jeton === jetonFiche) afficherFiche(id, fiche, null);
+  } catch {
+    if (jeton === jetonFiche) afficherFiche(id, null, 'Fiche indisponible pour le moment.');
+  }
+}
+
+/** Ferme le panneau et rend le focus à l'équipement qui l'avait ouvert. */
+function fermerPanneau() {
+  jetonFiche += 1;
+  idFicheOuverte = null;
+  panneau.hidden = true;
+  if (declencheur && declencheur.isConnected) declencheur.focus();
+  declencheur = null;
+}
+
+// ---------- Chargement ----------
+
+/** Affiche un message dans le bandeau d'état (null pour le cacher). */
+function messageStatut(texte) {
+  statut.textContent = texte ?? '';
+  statut.hidden = texte === null;
+}
+
+/** Empreinte du contenu, sans l'horodatage qui change à chaque photo. */
+function empreinte(carte) {
+  return JSON.stringify({ sites: carte.sites, liens: carte.liens });
+}
+
+/** Interroge l'API ; en cas de panne, garde l'ancien dessin et le dit. */
+async function charger() {
+  if (enCours) return;
+  enCours = true;
+  try {
+    const reponse = await fetch('/carte', { cache: 'no-store' });
+    if (reponse.status === 503) {
+      messageStatut('En attente de la première photo du réseau…');
+      return;
+    }
+    if (!reponse.ok) throw new Error(`Carte : ${reponse.status}`);
+    const carte = await reponse.json();
+    messageStatut(null);
+    const date = new Date(carte.horodatage);
+    horodatage.textContent = Number.isNaN(date.getTime())
+      ? ''
+      : `Photo du ${date.toLocaleString('fr-FR')}`;
+    const nouvelle = empreinte(carte);
+    if (carteActuelle === null) {
+      appliquer(carte, comparerCartes(CARTE_VIDE, carte));
+      demarrerScan();
+    } else if (nouvelle !== empreinteActuelle) {
+      appliquer(carte, comparerCartes(carteActuelle, carte));
+    }
+    carteActuelle = carte;
+    empreinteActuelle = nouvelle;
+  } catch {
+    messageStatut('Connexion perdue');
+  } finally {
+    enCours = false;
+  }
+}
+
+boutonPasser.addEventListener('click', finirScan);
+boutonFermer.addEventListener('click', fermerPanneau);
+document.addEventListener('keydown', (evenement) => {
+  if (evenement.key === 'Escape' && !panneau.hidden) fermerPanneau();
+});
+
+void charger();
+window.setInterval(() => void charger(), INTERVALLE_MS);

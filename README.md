@@ -92,6 +92,15 @@ Puis ouvrir http://localhost:8000/docs dans le navigateur. Les adresses :
 | `/incidents/historique` | les pannes réparées, avec `ouvert_le` et `clos_le` |
 | `/carte` | les sites et leurs équipements, avec leur case et leur état (`ok`, `lent`, `down`) |
 
+La page de la carte est servie à la racine : http://localhost:8000/ (sites, équipements, câbles et couleurs
+d'état, avec une fiche au clic sur un équipement ; la page se met à jour toute seule toutes les 5 secondes).
+
+Pour la voir sans réseau ni SNMP, avec un faux réseau en mémoire (une panne et une lenteur) :
+
+```bash
+uvicorn zeus_app.demo:app
+```
+
 Les réglages se donnent au lancement, jamais dans le code :
 - `ZEUS_COMMUNAUTE` : la communauté SNMP, c'est-à-dire le mot de passe (obligatoire) ;
 - `ZEUS_PLAGE` : la plage d'adresses à surveiller (par défaut, celle du labo) ;

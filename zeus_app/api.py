@@ -13,14 +13,18 @@ intervalle régulier.
 
 La route /carte calcule les positions de la carte (zeus_app/carte.py). La mémoire garde les
 cases déjà données, pour qu'un site ou un équipement ne change pas de place d'une photo à l'autre.
+
+La page web de la carte (dossier web/) est servie à la racine « / », après toutes les routes.
 """
 
 import asyncio
 import logging
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
+from pathlib import Path
 
 from fastapi import FastAPI, HTTPException
+from fastapi.staticfiles import StaticFiles
 
 from briques.b03_supervision import comparer, verifier_seuils
 from zeus_app.carte import PositionsMemorisees, construire_carte
@@ -28,6 +32,9 @@ from zeus_app.correlation import correler
 from zeus_core.modeles import Carte, Equipement, EtatReseau, Incident, Lien
 
 journal = logging.getLogger("zeus_app.api")
+
+# Les fichiers de la page web (HTML, CSS, JavaScript), à côté de ce module.
+DOSSIER_WEB = Path(__file__).parent / "web"
 
 SEUIL_CPU = 85  # en %, les mêmes seuils pour ouvrir et pour fermer un incident « lent »
 SEUIL_LATENCE_MS = 120
@@ -200,5 +207,10 @@ def creer_api(
                 return equipement
         # Aucun équipement de ce nom dans la photo : 404, « introuvable »
         raise HTTPException(status_code=404, detail=f"Équipement inconnu : {nom}")
+
+    # La page web de la carte : ces fichiers sont servis tels quels (« / » donne index.html).
+    # Le mount vient APRÈS toutes les routes : une route déclarée avant gagne toujours,
+    # sinon /etat, /carte… seraient avalés par les fichiers statiques.
+    app.mount("/", StaticFiles(directory=DOSSIER_WEB, html=True), name="web")
 
     return app
