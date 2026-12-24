@@ -141,7 +141,7 @@ h1 { margin: 0; font-size: 1.15rem; font-weight: 700; letter-spacing: -.01em; }
 #carte.scan .couche-cables path { animation: apparition .5s ease-out 1s both; }
 
 #passer-animation {
-  position: fixed; z-index: 2; right: 40px; top: 76px; padding: 8px 16px; border: 0;
+  position: fixed; z-index: 4; left: 50%; bottom: 28px; transform: translateX(-50%); padding: 10px 20px; border: 0;
   border-radius: 999px; background: var(--ink); color: var(--bg); cursor: pointer; font-weight: 600;
 }
 
@@ -195,3 +195,16 @@ body.localisation #panneau { visibility: hidden; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; scroll-behavior: auto !important; }
 }
+
+/* Fil d'Ariane de la descente (Réseau > Site > Étage > Baie > Équipement) : au centre, en haut. */
+#fil-ariane {
+  position: absolute; z-index: 1; left: 190px; right: 420px; top: 16px; width: fit-content; max-width: calc(100% - 610px);
+  padding: 8px 16px; border: 1px solid var(--line); border-radius: 999px; text-align: center;
+  background: var(--verre); box-shadow: var(--ombre); backdrop-filter: blur(10px); font-size: .85rem;
+}
+#fil-ariane[hidden] { display: none; }
+#fil-liste { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px; margin: 0; padding: 0; list-style: none; }
+#fil-liste li { color: var(--ink-2); animation: apparition .4s ease both; }
+#fil-liste li + li::before { content: ">"; margin-right: 4px; opacity: .6; }
+#fil-liste li[aria-current] { color: var(--ink); font-weight: 600; }
+#fil-legende { margin: 2px 0 0; font-size: .78rem; color: var(--ink-2); }

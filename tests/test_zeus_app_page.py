@@ -1,5 +1,9 @@
 """Tests de la page web de la carte (servie par l'API) et de la démonstration."""
 
+import shutil
+import subprocess
+
+import pytest
 from fastapi.testclient import TestClient
 
 from zeus_app import demo
@@ -188,3 +192,39 @@ def test_la_page_n_utilise_jamais_innerhtml() -> None:
         texte = fichier.read_text(encoding="utf-8")
         for interdit in interdits:
             assert interdit not in texte, f"{fichier.name} contient {interdit}"
+
+
+def test_la_page_a_le_fil_d_ariane_et_la_descente() -> None:
+    html = (DOSSIER_WEB / "index.html").read_text(encoding="utf-8")
+    assert 'id="fil-ariane"' in html
+    monde = (DOSSIER_WEB / "monde3d.js").read_text(encoding="utf-8")
+    assert "descendre" in monde  # la descente jusqu'au port vit dans la scène de la carte
+
+
+def test_les_etapes_de_descente_sautent_une_donnee_absente() -> None:
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("node n'est pas installé")
+    script = """
+import { etapesDescente, filAriane, dureeTotale } from './zeus_app/web/etapes.js';
+const complet = { site: 'LIL', batiment: 'B', etage: 1, baie: 'B01', position_u: 20 };
+const types = (e, i) => etapesDescente(e, i).map((x) => x.type).join(',');
+const port = { interface: 'e1-2' };
+if (types(complet, port) !== 'campus,etage,baie,equipement,port') throw new Error('complet');
+if (types(complet, null) !== 'campus,etage,baie,equipement') throw new Error('sans port');
+if (types({ site: 'LIL', etage: 2 }, port) !== 'campus,etage') throw new Error('sans U');
+if (types({ site: 'LIL' }, null) !== 'campus') throw new Error('site seul');
+if (etapesDescente(null, null).length !== 0) throw new Error('inconnu');
+const e = etapesDescente(complet, port);
+if (filAriane('rt-lil', e, 0).join('>') !== 'Réseau>Site LIL') throw new Error('fil initial');
+const final = filAriane('rt-lil', e, dureeTotale(e)).join('>');
+if (final !== 'Réseau>Site LIL>Étage 1>Baie B01>rt-lil') throw new Error('fil final');
+"""
+    resultat = subprocess.run(
+        [node, "--input-type=module", "-e", script],
+        cwd=DOSSIER_WEB.parents[1],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert resultat.returncode == 0, resultat.stderr

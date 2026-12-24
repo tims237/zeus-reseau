@@ -74,6 +74,7 @@ try {
       focus: (nom) => {
         boutonRetourReseau.hidden = nom === null;
       },
+      fil: (etat) => afficherFil(etat),
     },
   });
 } catch {
@@ -409,6 +410,31 @@ async function charger() {
   }
 }
 
+// ---------- Fil d'Ariane de la descente ----------
+
+const filAriane = document.querySelector('#fil-ariane');
+const listeFil = document.querySelector('#fil-liste');
+const legendeFil = document.querySelector('#fil-legende');
+
+/** Affiche le fil (Réseau > Site > Étage > Baie > Équipement) ; `etat` vaut null quand la descente se ferme. */
+function afficherFil(etat) {
+  filAriane.hidden = etat === null;
+  if (etat === null) {
+    listeFil.replaceChildren();
+    legendeFil.textContent = '';
+    return;
+  }
+  listeFil.replaceChildren(
+    ...etat.fil.map((texte, i) => {
+      const li = document.createElement('li');
+      li.textContent = texte;
+      if (i === etat.fil.length - 1) li.setAttribute('aria-current', 'step');
+      return li;
+    }),
+  );
+  legendeFil.textContent = etat.legende;
+}
+
 // ---------- Localisation 3D ----------
 
 /**
@@ -444,6 +470,17 @@ async function localiser() {
     if (reponse.ok) incident = choisirIncident(await reponse.json(), id);
   } catch {
     // sans la liste des incidents, on localise quand même, sans surbrillance de port
+  }
+  if (monde3d) {
+    // Même scène que la carte : la fiche reste ouverte (l'information d'abord), la descente joue à côté.
+    const resultat = monde3d.descendre({
+      equipementId: id,
+      etat: donneesEq.get(id)?.etat,
+      emplacement: ficheCourante?.emplacement ?? null,
+      incident,
+    });
+    if (!resultat.ok) messageLocalisation.textContent = 'Emplacement inconnu : impossible de localiser cet équipement.';
+    return;
   }
   try {
     const { lancerLocalisation } = await import('./localisation.js'); // Three.js ne charge qu'ici

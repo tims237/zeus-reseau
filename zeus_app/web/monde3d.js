@@ -30,6 +30,14 @@ import {
   positionVersMonde,
   TAILLE_PARCELLE,
 } from './iso.js';
+import {
+  dureeTotale,
+  etageDessine,
+  etapesDescente,
+  filAriane,
+  legendeDescente,
+  nombreEtages,
+} from './etapes.js';
 import { lireVitesse } from './vitesse.js';
 
 const DUREE_VOL_MS = 1200;
@@ -404,7 +412,7 @@ export function creerMonde3d({ conteneur, couche, zone, rappels }) {
     s.jouetMur.profondeur(e < 0.01);
     s.porte.visible = e < 0.15;
     s.etages.forEach((etage, i) => {
-      etage.visible = e > 0.02;
+      etage.visible = !s.descente && e > 0.02; // pendant la descente, ce sont les vrais étages
       etage.position.set(
         BATIMENT.x,
         HAUT_PARCELLE + (s.hauteur * (i + 1)) / (NOMBRE_ETAGES_MAQUETTE + 1) + i * 0.5 * e,
@@ -429,7 +437,7 @@ export function creerMonde3d({ conteneur, couche, zone, rappels }) {
     let reste = false;
     for (const s of sites.values()) {
       const { eclat } = s;
-      if (eclat.v === eclat.cible) continue;
+      if (eclat.pilote || eclat.v === eclat.cible) continue; // la descente pilote elle-même
       const pas = dt / DUREE_ECLAT_S;
       eclat.v = eclat.v < eclat.cible ? Math.min(eclat.cible, eclat.v + pas) : Math.max(eclat.cible, eclat.v - pas);
       appliquerEclat(s);
@@ -773,6 +781,7 @@ export function creerMonde3d({ conteneur, couche, zone, rappels }) {
 
   function focaliser(nom) {
     if (!sites.has(nom) || siteFocus === nom) return;
+    finDescente();
     if (siteFocus === null) vueAvantFocus = copie();
     else viserEclat(siteFocus, 0); // on passe d'un site à un autre : l'ancien se referme
     siteFocus = nom;
@@ -787,6 +796,7 @@ export function creerMonde3d({ conteneur, couche, zone, rappels }) {
   }
 
   function retourReseau() {
+    finDescente();
     if (siteFocus === null) return;
     viserEclat(siteFocus, 0);
     siteFocus = null;
@@ -795,6 +805,234 @@ export function creerMonde3d({ conteneur, couche, zone, rappels }) {
     const v = vueEnsemble();
     volerVers(vueAvantFocus ?? { x: v.cible.x, y: v.cible.y, z: v.cible.z, zoom: 1 });
     vueAvantFocus = null;
+  }
+
+  // ---------- Descente jusqu'au port, dans la même scène ----------
+  // Une seule horloge `t` (secondes à vitesse normale) pilote tout : vol vers le site, toit soulevé, étage,
+  // baie qui s'ouvre, équipement qui sort à son U, port qui clignote. « Passer » et le mode sans animation
+  // ne font que choisir `t`. Les étages sont dessinés d'après le vrai numéro d'étage ; une donnée absente
+  // (étage, baie, U, port) saute l'étape : la scène ne dit que ce que l'API sait.
+  const RACK = { l: 1.1, h: 2.6, p: 1.1 };
+  const PLAQUE = { l: 0.95, h: 0.09, p: 0.9 };
+  const NB_PORTS = 8;
+  const SORTIE_PLAQUE = RACK.p / 2 + PLAQUE.p / 2 + 0.3;
+  let desc = null;
+
+  /** Case du port à allumer d'après les chiffres de son nom (schématique, comme l'ancienne localisation). */
+  const indexDuPort = (nom) => {
+    const chiffres = /(\d+)\s*$/.exec(nom ?? '');
+    return chiffres ? (Number(chiffres[1]) + NB_PORTS - 1) % NB_PORTS : 0;
+  };
+  const melangerCle = (a, b, w) => ({
+    x: melanger(a.x, b.x, w),
+    y: melanger(a.y, b.y, w),
+    z: melanger(a.z, b.z, w),
+    zoom: a.zoom * (b.zoom / a.zoom) ** w,
+  });
+
+  function descendre({ equipementId, emplacement, incident, etat }) {
+    const etapes = etapesDescente(emplacement, incident);
+    if (etapes.length === 0 || !sites.has(emplacement.site)) return { ok: false, raison: 'emplacement-inconnu' };
+    finDescente();
+    finirScan();
+    const nom = emplacement.site;
+    const s = sites.get(nom);
+    if (siteFocus === null) vueAvantFocus = copie();
+    else if (siteFocus !== nom) viserEclat(siteFocus, 0);
+    siteFocus = nom;
+    siteEtiquete = null;
+    aBouge = true;
+    vol = null;
+    rappels.focus(nom);
+
+    const n = nombreEtages(emplacement.etage);
+    const cible = etageDessine(emplacement.etage);
+    const hEtage = s.hauteur / n;
+    const echelle = (hEtage * 0.8) / RACK.h; // le rack tient dans la hauteur de l'étage
+    const geos = [];
+    const mats = [];
+    const geo = (g) => {
+      geos.push(g);
+      return g;
+    };
+    const mat = (m) => {
+      mats.push(m);
+      return m;
+    };
+    const groupe = new THREE.Group();
+    groupe.position.set(BATIMENT.x, HAUT_PARCELLE, BATIMENT.z);
+    s.groupe.add(groupe);
+
+    const matCible = mat(new THREE.MeshBasicMaterial({ color: P.brand, transparent: true, opacity: 0.5, depthWrite: false }));
+    const dalles = [];
+    for (let i = 0; i < n; i += 1) {
+      const g = new THREE.Group();
+      g.add(new THREE.Mesh(geoEtage, i === cible ? matCible : matVerre), new THREE.LineSegments(geoEtageContour, matVerreContour));
+      groupe.add(g);
+      dalles.push(g);
+    }
+
+    // La baie (cadre translucide, graduations en U, porte à charnière) et la plaque de l'équipement.
+    const matInk = mat(new THREE.MeshBasicMaterial({ color: P.ink, transparent: true, opacity: 0.14, depthWrite: false }));
+    const matTrait = mat(new THREE.LineBasicMaterial({ color: P.ink }));
+    const matGrad = mat(new THREE.LineBasicMaterial({ color: P['ink-2'], transparent: true, opacity: 0.55 }));
+    const matPorte2 = mat(new THREE.MeshBasicMaterial({ color: P.line, transparent: true, opacity: 0.7 }));
+    const detail = new THREE.Group();
+    detail.position.set(-0.55, cible * hEtage + 0.06, 0);
+    detail.scale.setScalar(echelle);
+    groupe.add(detail);
+    const baie = new THREE.Group();
+    baie.position.y = RACK.h / 2;
+    const gradPos = [];
+    for (let u = 0; u <= 60; u += 1) {
+      const y = -RACK.h / 2 + (u * RACK.h) / 60;
+      const demi = u % 10 === 0 ? RACK.l / 2 : RACK.l / 2.8;
+      gradPos.push(-demi, y, RACK.p / 2, demi, y, RACK.p / 2);
+    }
+    const geoGrad = geo(new THREE.BufferGeometry());
+    geoGrad.setAttribute('position', new THREE.Float32BufferAttribute(gradPos, 3));
+    const geoRack = geo(new THREE.BoxGeometry(RACK.l, RACK.h, RACK.p));
+    const geoRackAretes = geo(new THREE.EdgesGeometry(geoRack));
+    const geoPorteRack = geo(new THREE.BoxGeometry(RACK.l, RACK.h, 0.04));
+    const charniere = new THREE.Group(); // la porte pivote autour de son bord gauche
+    charniere.position.set(-RACK.l / 2, 0, RACK.p / 2);
+    const porteRack = new THREE.Mesh(geoPorteRack, matPorte2);
+    porteRack.position.set(RACK.l / 2, 0, 0.02);
+    charniere.add(porteRack);
+    baie.add(
+      new THREE.Mesh(geoRack, matInk),
+      new THREE.LineSegments(geoRackAretes, matTrait),
+      new THREE.LineSegments(geoGrad, matGrad),
+      charniere,
+    );
+    detail.add(baie);
+
+    const aRack = etapes.some((e) => e.type === 'baie' || e.type === 'equipement');
+    detail.visible = aRack;
+    const jouetPlaque = creerJouet();
+    jouetPlaque.colorer(etat === 'down' ? P.down : etat === 'lent' ? P.warn : P.ok);
+    jouetPlaque.profondeur(true);
+    for (const j of [jouetPlaque.haut, jouetPlaque.gauche, jouetPlaque.droite]) mats.push(j);
+    const plaque = new THREE.Group();
+    const corps = new THREE.Mesh(geoBoite, jouetPlaque.faces);
+    corps.scale.set(PLAQUE.l, PLAQUE.h, PLAQUE.p);
+    plaque.add(corps);
+    const matPortOff = mat(new THREE.MeshBasicMaterial({ color: P.ink }));
+    const matPortOn = mat(new THREE.MeshBasicMaterial({ color: P.ink }));
+    const matHalo = mat(new THREE.MeshBasicMaterial({ color: P.down, transparent: true, opacity: 0, depthWrite: false }));
+    const indexPort = indexDuPort(incident?.interface);
+    let portActif = null;
+    let halo = null;
+    for (let i = 0; i < NB_PORTS; i += 1) {
+      const port = new THREE.Mesh(geoBoite, i === indexPort ? matPortOn : matPortOff);
+      port.scale.set(0.07, 0.05, 0.03);
+      port.position.set(-0.36 + i * 0.1, 0, PLAQUE.p / 2 + 0.015);
+      plaque.add(port);
+      if (i === indexPort) {
+        portActif = port;
+        halo = new THREE.Mesh(geoBoite, matHalo);
+        halo.scale.set(0.2, 0.16, 0.05);
+        halo.position.set(port.position.x, 0, port.position.z + 0.02);
+        plaque.add(halo);
+      }
+    }
+    const u = emplacement.position_u;
+    const yU = (Number.isFinite(u) ? u : 1) - 0.5;
+    plaque.visible = etapes.some((e) => e.type === 'equipement');
+    baie.add(plaque);
+
+    // Positions de caméra : campus, étage, baie, plaque (en coordonnées du monde).
+    const base = { x: s.centre.x + BATIMENT.x - 0.55 * echelle, z: s.centre.z + BATIMENT.z };
+    const yEtage = HAUT_PARCELLE + cible * hEtage + 0.06;
+    const zoomRack = Math.max(0.5 * visibleTout / (RACK.h * echelle), 1);
+    const K1 = etatSite(nom);
+    const K2 = { x: s.centre.x + BATIMENT.x, y: yEtage + hEtage / 2, z: s.centre.z + BATIMENT.z, zoom: Math.sqrt(K1.zoom * zoomRack) };
+    const K3 = { x: base.x, y: yEtage + (RACK.h * echelle) / 2, z: base.z, zoom: zoomRack };
+    const yPlaque = yEtage + ((yU * RACK.h) / 60) * echelle;
+    const K4 = { x: base.x, y: yPlaque, z: base.z + SORTIE_PLAQUE * echelle * 0.7, zoom: zoomRack * 1.6 };
+
+    desc = {
+      nom, s, etapes, total: dureeTotale(etapes), t: 0, fini: false, equipementId, emplacement, incident,
+      v0: s.eclat.v, K0: copie(), K1, K2, K3, K4, n, cible, hEtage, groupe, dalles, charniere, plaque,
+      yU, echelle, portActif, matPortOn, matHalo, halo, aPort: etapes.some((e) => e.type === 'port'),
+      geos, mats, derniereCle: '',
+    };
+    s.descente = true;
+    s.eclat.pilote = true;
+    for (const x of s.etages) x.visible = false;
+    document.querySelector('#passer-animation').hidden = false;
+    appliquerDescente(0);
+    if (sansAnimation()) passerDescente();
+    else demander();
+    return { ok: true };
+  }
+
+  const progresDescente = (type, t) => {
+    const e = desc.etapes.find((x) => x.type === type);
+    return e ? adoucir(borne01((t - e.debut) / e.duree)) : 1;
+  };
+
+  function appliquerDescente(t) {
+    const d = desc;
+    d.t = t;
+    const pc = progresDescente('campus', t);
+    const pe = progresDescente('etage', t);
+    const pb = progresDescente('baie', t);
+    const pq = progresDescente('equipement', t);
+    d.s.eclat.v = Math.max(d.v0, pc);
+    appliquerEclat(d.s);
+    d.dalles.forEach((g, i) => {
+      g.position.y = i * d.hEtage + 0.03 + (i > d.cible ? d.hEtage * 1.3 * pe : 0); // l'étage cible se dégage
+    });
+    d.charniere.rotation.y = -1.9 * pb;
+    d.plaque.position.set(0, -RACK.h / 2 + (d.yU * RACK.h) / 60, SORTIE_PLAQUE * pq);
+    if (d.aPort) {
+      const p = progresDescente('port', t);
+      const pulse = sansAnimation() ? 1 : 1 + 0.5 * Math.sin(t * 6) * p;
+      d.matPortOn.color.set(p > 0 ? P.down : P.ink);
+      d.portActif.scale.set(0.07 * (1 + p * 0.8), 0.05 * (1 + p * 0.8), 0.03);
+      d.matHalo.opacity = 0.55 * p * pulse;
+    }
+    let k = melangerCle(d.K1, d.K2, pe);
+    k = melangerCle(k, d.K3, pb);
+    k = melangerCle(k, d.K4, pq);
+    k = melangerCle(d.K0, k, pc);
+    vue.cible.set(k.x, k.y, k.z);
+    vue.zoom = k.zoom;
+    placerCamera();
+    const fil = filAriane(d.equipementId, d.etapes, t);
+    const legende = legendeDescente(d.equipementId, d.emplacement, d.incident, d.etapes, t);
+    const cle = `${fil.join('>')}|${legende}`;
+    if (cle !== d.derniereCle) {
+      d.derniereCle = cle;
+      rappels.fil?.({ fil, legende, fini: t >= d.total });
+    }
+    sale = true;
+  }
+
+  /** Va au bout de la descente (bouton « Passer », geste de l'utilisateur, mode sans animation). */
+  function passerDescente() {
+    if (!desc || desc.fini) return;
+    desc.fini = true;
+    appliquerDescente(desc.total);
+    document.querySelector('#passer-animation').hidden = true;
+    demander();
+  }
+
+  /** Défait la descente : retire étages et baie, libère les matières, rend la main à l'éclatement du site. */
+  function finDescente() {
+    if (!desc) return;
+    const d = desc;
+    desc = null;
+    d.s.groupe.remove(d.groupe);
+    for (const g of d.geos) g.dispose();
+    for (const m of d.mats) m.dispose();
+    d.s.descente = false;
+    d.s.eclat.pilote = false;
+    d.s.eclat.cible = d.s.eclat.v;
+    document.querySelector('#passer-animation').hidden = true;
+    rappels.fil?.(null);
+    demander();
   }
 
   // ---------- Déplacement et zoom à la main ----------
@@ -812,7 +1050,8 @@ export function creerMonde3d({ conteneur, couche, zone, rappels }) {
   }
 
   function agir() {
-    vol = null; // un geste de l'utilisateur coupe un vol en cours
+    passerDescente(); // un geste de l'utilisateur va au bout de la descente en cours
+    vol = null; // et coupe un vol en cours
     aBouge = true;
   }
 
@@ -1084,6 +1323,14 @@ export function creerMonde3d({ conteneur, couche, zone, rappels }) {
       sale = true;
       if (ecoule >= scan.fin) finirScan();
     }
+    if (desc && !desc.fini) {
+      appliquerDescente(Math.min(desc.total, desc.t + dt * Number(lireVitesse())));
+      if (desc.t >= desc.total) passerDescente();
+    } else if (desc?.aPort && !sansAnimation()) {
+      // descente finie : seul le port continue de clignoter (la caméra reste à l'utilisateur)
+      desc.matHalo.opacity = 0.55 * (1 + 0.5 * Math.sin(maintenant / 160));
+      sale = true;
+    }
     const eclatEnCours = animerEclats(dt);
     if (eclatEnCours) sale = true;
     const pulse = pulsants();
@@ -1100,7 +1347,8 @@ export function creerMonde3d({ conteneur, couche, zone, rappels }) {
       renderer.render(scene, camera);
       mettreAJourEtiquettes();
     }
-    if (vol || scan || pulse || eclatEnCours) image = requestAnimationFrame(boucle);
+    const descEnCours = desc && (!desc.fini || (desc.aPort && !sansAnimation()));
+    if (vol || scan || pulse || eclatEnCours || descEnCours) image = requestAnimationFrame(boucle);
   }
 
   document.addEventListener('visibilitychange', () => demander(), { signal });
@@ -1124,8 +1372,12 @@ export function creerMonde3d({ conteneur, couche, zone, rappels }) {
     finirAnimations() {
       finirScan();
       finirVol();
+      passerDescente();
     },
-    animationEnCours: () => scan !== null || vol !== null,
+    animationEnCours: () => scan !== null || vol !== null || Boolean(desc && !desc.fini),
+    /** Descente jusqu'au port dans la scène : { equipementId, emplacement, incident, etat }. */
+    descendre,
+    descenteActive: () => desc !== null,
     /** Pour la localisation 3D : zoom de la caméra sur un site (p de 0 à 1), puis retour. */
     vueLocalisation: (() => {
       let avant = null;
@@ -1149,6 +1401,13 @@ export function creerMonde3d({ conteneur, couche, zone, rappels }) {
         },
       };
     })(),
+    /** Pour les essais : se placer à un instant précis de la descente, sans animation. */
+    placerDescente(t) {
+      if (!desc) return;
+      desc.fini = true;
+      appliquerDescente(Math.min(desc.total, Math.max(0, Number(t))));
+      demander();
+    },
     /** Pour les essais : l'état de la caméra et quelques compteurs. */
     diagnostic: () => ({
       zoom: vue.zoom,
@@ -1158,6 +1417,7 @@ export function creerMonde3d({ conteneur, couche, zone, rappels }) {
       liens: liens.size,
       image,
       siteFocus,
+      descente: desc ? { t: desc.t, total: desc.total, fini: desc.fini, etages: desc.n, cible: desc.cible } : null,
       projeter: (x, y, z) => {
         const p = new THREE.Vector3(x, y, z).project(camera);
         const r = canvas.getBoundingClientRect();
@@ -1169,6 +1429,7 @@ export function creerMonde3d({ conteneur, couche, zone, rappels }) {
       etages: Object.fromEntries([...sites].map(([n, s]) => [n, s.etages.filter((x) => x.visible).length])),
     }),
     detruire() {
+      finDescente();
       arret.abort();
       if (image) cancelAnimationFrame(image);
       grille?.geometry.dispose();
@@ -1179,6 +1440,7 @@ export function creerMonde3d({ conteneur, couche, zone, rappels }) {
       couche.replaceChildren();
     },
   };
-  conteneur.zeusDiagnostic = api.diagnostic; // lecture seule, pour les essais dans le navigateur
+  conteneur.zeusDiagnostic = api.diagnostic;
+  conteneur.zeusPlacerDescente = api.placerDescente; // pour les essais : se placer à l'instant t // lecture seule, pour les essais dans le navigateur
   return api;
 }
