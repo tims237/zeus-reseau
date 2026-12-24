@@ -10,6 +10,9 @@ intervalle régulier.
    pas résolue, même si plus rien ne change entre deux photos ;
 3. vérifie, pour chaque incident ouvert, si la nouvelle photo montre la panne réparée ;
    si oui, elle le ferme (clos_le) et le range dans l'historique.
+
+La route /carte calcule les positions de la carte (zeus_app/carte.py). La mémoire garde les
+cases déjà données, pour qu'un site ou un équipement ne change pas de place d'une photo à l'autre.
 """
 
 import asyncio
@@ -20,8 +23,9 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI, HTTPException
 
 from briques.b03_supervision import comparer, verifier_seuils
+from zeus_app.carte import PositionsMemorisees, construire_carte
 from zeus_app.correlation import correler
-from zeus_core.modeles import Equipement, EtatReseau, Incident, Lien
+from zeus_core.modeles import Carte, Equipement, EtatReseau, Incident, Lien
 
 journal = logging.getLogger("zeus_app.api")
 
@@ -39,6 +43,8 @@ class Memoire:
         # retrouver tout de suite si une panne est déjà notée.
         self.incidents: dict[str, Incident] = {}
         self.historique: list[Incident] = []  # les incidents fermés, du plus ancien au plus récent
+        # Les cases déjà données aux sites et aux équipements : elles rendent la carte stable.
+        self.positions = PositionsMemorisees()
 
     def recevoir(self, nouvelle: EtatReseau) -> None:
         """Range une nouvelle photo, et met à jour le registre des incidents."""
@@ -178,6 +184,13 @@ def creer_api(
     def lire_historique() -> list[Incident]:
         """Les incidents fermés, du plus récent au plus ancien."""
         return list(reversed(memoire.historique))
+
+    @app.get("/carte")
+    def lire_carte() -> Carte:
+        """La carte : les sites et leurs équipements, avec leur case et leur état."""
+        return construire_carte(
+            photo(), memoire.racine, list(memoire.incidents.values()), memoire.positions
+        )
 
     @app.get("/equipements/{nom}")
     def lire_un_equipement(nom: str) -> Equipement:

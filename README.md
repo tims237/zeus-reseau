@@ -90,6 +90,7 @@ Puis ouvrir http://localhost:8000/docs dans le navigateur. Les adresses :
 | `/liens` | les câbles |
 | `/incidents` | les pannes en cours, de la plus ancienne à la plus récente |
 | `/incidents/historique` | les pannes réparées, avec `ouvert_le` et `clos_le` |
+| `/carte` | les sites et leurs équipements, avec leur case et leur état (`ok`, `lent`, `down`) |
 
 Les réglages se donnent au lancement, jamais dans le code :
 - `ZEUS_COMMUNAUTE` : la communauté SNMP, c'est-à-dire le mot de passe (obligatoire) ;

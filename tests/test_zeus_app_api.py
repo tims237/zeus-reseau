@@ -225,3 +225,32 @@ def test_equipement_inconnu_reponse_404() -> None:
         reponse = client.get("/equipements/rt-paris")
     assert reponse.status_code == 404
     assert "rt-paris" in reponse.json()["detail"]
+
+
+# --- La carte -----------------------------------------------------------------------------
+
+
+def test_carte_sans_photo_reponse_503() -> None:
+    with TestClient(creer_api(photo_qui_echoue)) as client:
+        reponse = client.get("/carte")
+    assert reponse.status_code == 503
+
+
+def test_carte_avec_photo_donne_la_forme_attendue() -> None:
+    with TestClient(creer_api(fausse_photo)) as client:
+        reponse = client.get("/carte")
+    assert reponse.status_code == 200
+    carte = reponse.json()
+    assert set(carte) == {"horodatage", "sites", "liens"}
+    # Les équipements de la fausse photo n'ont pas d'emplacement : un seul site, « inconnu ».
+    assert [site["nom"] for site in carte["sites"]] == ["inconnu"]
+    equipement = carte["sites"][0]["equipements"][0]
+    assert set(equipement) == {"id", "type", "position", "etat"}
+    assert len(carte["liens"]) == 1
+
+
+def test_carte_positions_stables_sur_deux_appels() -> None:
+    with TestClient(creer_api(fausse_photo)) as client:
+        premiere = client.get("/carte").json()
+        seconde = client.get("/carte").json()
+    assert premiere == seconde
