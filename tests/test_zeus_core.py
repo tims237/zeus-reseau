@@ -17,6 +17,7 @@ from zeus_core.modeles import (
     EtatReseau,
     Incident,
     Lien,
+    Position,
     Releve,
     TypeEquipement,
 )
@@ -241,3 +242,15 @@ def test_incident_categorie_inconnue_refusee() -> None:
             ouvert_le=PHOTO_DE,
             categorie="meteo",  # type: ignore[arg-type]
         )
+
+
+# --- Position ------------------------------------------------------------------
+
+
+def test_position_est_immuable_et_comparable() -> None:
+    # Une position est figée : la modifier est refusée, et deux positions égales
+    # sont interchangeables (utile comme clé ou dans un ensemble).
+    centre = Position(colonne=0, ligne=0)
+    assert centre == Position(colonne=0, ligne=0)
+    with pytest.raises(ValidationError):
+        centre.colonne = 1
