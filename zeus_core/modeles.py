@@ -9,7 +9,7 @@ from enum import StrEnum  # pour les listes fermées de choix
 from ipaddress import IPv4Address  # type qui vérifie qu'une adresse IP est valide
 from typing import Literal  # pour une petite liste de valeurs autorisées
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class Emplacement(BaseModel):
@@ -21,6 +21,17 @@ class Emplacement(BaseModel):
     salle: str | None = None  # facultatif : la salle, par exemple "SalleServeur"
     baie: str | None = None
     position_u: int | None = Field(default=None, ge=1, le=60)  # entre 1 et 60
+
+
+class Position(BaseModel):
+    """Une case sur la grille de la carte ; (0, 0) est le centre."""
+
+    # frozen=True : une position ne change plus une fois créée. Elle est donc
+    # hachable (utilisable comme clé) et on ne peut pas la déplacer par erreur.
+    model_config = ConfigDict(frozen=True)
+
+    colonne: int  # vers la droite si positif, vers la gauche si négatif
+    ligne: int  # vers le bas si positif, vers le haut si négatif
 
 
 class TypeEquipement(StrEnum):
