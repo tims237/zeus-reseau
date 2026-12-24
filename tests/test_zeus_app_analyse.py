@@ -1,0 +1,123 @@
+"""Tests de « Analyser le réseau » : la carte n'existe qu'après une vraie analyse."""
+
+import threading
+import time
+
+from fastapi.testclient import TestClient
+
+from tests.test_zeus_app_collecte import PHOTO_DE, PLAGE, FausseSondeLabo
+from zeus_app.api import creer_api
+from zeus_app.collecte import Progression, collecter
+from zeus_core.modeles import EtatReseau
+
+
+def api_du_labo(sonde: FausseSondeLabo | None = None):  # type: ignore[no-untyped-def]
+    """Une API en mode « analyse manuelle » branchée sur la fausse sonde du labo."""
+    sonde = sonde or FausseSondeLabo()
+
+    def photo_suivie(progression: Progression) -> EtatReseau:
+        return collecter(PLAGE, sonde, PHOTO_DE, progression)
+
+    return creer_api(
+        lambda: collecter(PLAGE, sonde, PHOTO_DE),
+        racine="rt-dc",
+        analyse_manuelle=True,
+        prendre_photo_suivie=photo_suivie,
+    )
+
+
+def attendre_la_fin(client: TestClient) -> dict:  # type: ignore[type-arg]
+    for _ in range(100):
+        etat = client.get("/analyse/etat").json()
+        if not etat["en_cours"]:
+            return etat  # type: ignore[no-any-return]
+        time.sleep(0.05)
+    raise AssertionError("l'analyse ne se termine pas")
+
+
+def test_avant_l_analyse_la_carte_est_vide_et_repond_503() -> None:
+    with TestClient(api_du_labo()) as client:
+        assert client.get("/mode").json()["analyse_manuelle"] is True
+        assert client.get("/carte").status_code == 503
+        assert client.get("/etat").status_code == 503
+        etat = client.get("/analyse/etat").json()
+    assert etat["en_cours"] is False
+    assert etat["terminee"] is False
+    assert [p["etat"] for p in etat["phases"]] == ["attente"] * 5
+
+
+def test_l_analyse_alimente_la_carte_avec_les_phases_reelles() -> None:
+    with TestClient(api_du_labo()) as client:
+        assert client.post("/analyse").status_code == 202
+        etat = attendre_la_fin(client)
+        carte = client.get("/carte")
+    assert etat["terminee"] is True
+    assert etat["erreur"] is None
+    assert [p["etat"] for p in etat["phases"]] == ["fait"] * 5
+    details = {p["id"]: p["detail"] for p in etat["phases"]}
+    assert details["decouverte"] == "6 équipement(s) trouvé(s)"  # ce que la fausse sonde expose
+    assert details["liens"] == "3 câble(s) trouvé(s)"
+    assert carte.status_code == 200
+
+
+def test_la_carte_ne_contient_que_ce_que_l_analyse_a_trouve() -> None:
+    attendus = {"rt-lil", "sw-lil", "ap-lil-01", "rt-dc", "172.20.20.6", "sw-tombe"}
+    with TestClient(api_du_labo()) as client:
+        client.post("/analyse")
+        attendre_la_fin(client)
+        carte = client.get("/carte").json()
+    trouves = {e["id"] for s in carte["sites"] for e in s["equipements"]}
+    assert trouves == attendus  # rien d'ajouté, rien de préchargé
+    assert len(carte["liens"]) == 3
+
+
+def test_un_deuxieme_lancement_pendant_l_analyse_est_refuse() -> None:
+    sonde = FausseSondeLabo()
+    attente = threading.Event()
+    lire = sonde.etat_interfaces
+
+    def lente(equipement: str) -> dict[str, bool] | None:
+        attente.wait(5)  # l'analyse reste « en cours » jusqu'à ce qu'on la libère
+        return lire(equipement)
+
+    sonde.etat_interfaces = lente  # type: ignore[method-assign]
+    with TestClient(api_du_labo(sonde)) as client:
+        assert client.post("/analyse").status_code == 202
+        assert client.post("/analyse").status_code == 409
+        assert client.get("/analyse/etat").json()["en_cours"] is True
+        attente.set()
+        assert attendre_la_fin(client)["terminee"] is True
+
+
+def test_un_reseau_muet_donne_une_erreur_claire_et_pas_de_carte() -> None:
+    with TestClient(api_du_labo(FausseSondeLabo(tout_eteint=True))) as client:
+        client.post("/analyse")
+        etat = attendre_la_fin(client)
+        carte = client.get("/carte")
+    assert etat["terminee"] is False
+    assert "Aucun équipement" in etat["erreur"]
+    assert carte.status_code == 503  # on ne dessine rien
+
+
+def test_une_sonde_qui_plante_donne_un_message_sans_trace() -> None:
+    sonde = FausseSondeLabo()
+
+    def plante(_: str) -> list[dict[str, str]]:
+        raise RuntimeError("SNMP: secret interne")
+
+    sonde.voisins_lldp = plante  # type: ignore[method-assign]
+    with TestClient(api_du_labo(sonde)) as client:
+        client.post("/analyse")
+        etat = attendre_la_fin(client)
+    assert etat["erreur"].startswith("L'analyse a échoué")
+    assert "secret" not in etat["erreur"]
+    assert "Traceback" not in etat["erreur"]
+    # on peut relancer : l'erreur n'est pas définitive
+    with TestClient(api_du_labo()) as client:
+        assert client.post("/analyse").status_code == 202
+
+
+def test_sans_analyse_manuelle_la_photo_se_prend_au_demarrage() -> None:
+    sonde = FausseSondeLabo()
+    with TestClient(creer_api(lambda: collecter(PLAGE, sonde, PHOTO_DE))) as client:
+        assert client.get("/carte").status_code == 200

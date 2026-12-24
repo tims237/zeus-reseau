@@ -27,7 +27,9 @@ from fastapi import FastAPI, HTTPException
 from fastapi.staticfiles import StaticFiles
 
 from briques.b03_supervision import comparer, etat_initial, verifier_seuils
+from zeus_app.analyse import EtatAnalyse, SuiviAnalyse
 from zeus_app.carte import PositionsMemorisees, construire_carte
+from zeus_app.collecte import Progression
 from zeus_app.correlation import correler
 from zeus_core.modeles import Carte, Equipement, EtatReseau, Incident, Lien
 
@@ -133,6 +135,8 @@ def creer_api(
     intervalle_s: float = 60,
     memoire: Memoire | None = None,
     demo: bool = False,
+    analyse_manuelle: bool = False,
+    prendre_photo_suivie: Callable[[Progression], EtatReseau] | None = None,
 ) -> FastAPI:
     """Fabrique l'API, avec la fonction qui prend une photo et l'intervalle entre deux photos.
 
@@ -141,16 +145,25 @@ def creer_api(
     « memoire » sert aux tests : ils peuvent donner une mémoire déjà remplie.
     « demo » vaut True seulement pour la démonstration : la page n'ajoute ses décors animés
     (points sur les liens, camionnettes) que dans ce cas, jamais avec de vraies données.
+    « analyse_manuelle » : aucune photo au démarrage, la carte reste vide (503) jusqu'à ce que
+    l'utilisateur lance POST /analyse. « prendre_photo_suivie » est comme prendre_photo mais note
+    ses phases réelles au fur et à mesure (sinon l'analyse n'a qu'une phase de collecte).
     """
     if memoire is None:
         memoire = Memoire(racine)
+
+    suivi = SuiviAnalyse()
+    verrou = (
+        asyncio.Lock()
+    )  # une seule photo à la fois : l'analyse et la boucle de fond s'attendent
 
     async def photographier() -> None:
         # collecter() est lent et utilise asyncio.run (la sonde SNMP) : on le lance dans
         # un fil à part, pour ne pas bloquer l'API pendant qu'elle répond aux visiteurs.
         try:
-            nouvelle = await asyncio.to_thread(prendre_photo)
-            memoire.recevoir(nouvelle)
+            async with verrou:
+                nouvelle = await asyncio.to_thread(prendre_photo)
+                memoire.recevoir(nouvelle)
         except Exception:
             # La collecte a échoué : on le note dans le journal du serveur, et on garde
             # l'ancienne photo. Son heure dira à la carte qu'elle vieillit.
@@ -159,11 +172,13 @@ def creer_api(
     async def photographier_en_boucle() -> None:
         while True:
             await asyncio.sleep(intervalle_s)
-            await photographier()
+            if memoire.derniere is not None:  # avant la première analyse, on n'invente rien
+                await photographier()
 
     @asynccontextmanager
     async def cycle_de_vie(_: FastAPI) -> AsyncIterator[None]:
-        await photographier()  # une première photo au démarrage
+        if not analyse_manuelle:
+            await photographier()  # une première photo au démarrage
         tache = asyncio.create_task(photographier_en_boucle())
         yield  # l'API tourne et répond aux visiteurs
         tache.cancel()  # à l'arrêt, on arrête aussi la boucle
@@ -178,8 +193,65 @@ def creer_api(
 
     @app.get("/mode")
     def lire_mode() -> dict[str, bool]:
-        """Dit si l'application tourne en démonstration (données inventées) ou non."""
-        return {"demo": demo}
+        """Dit si l'application tourne en démonstration, et si la carte attend une analyse."""
+        return {"demo": demo, "analyse_manuelle": analyse_manuelle}
+
+    async def analyser() -> None:
+        """Une passe complète : collecte, corrélation des pannes, carte. Les phases sont notées."""
+        try:
+            async with verrou:
+                if prendre_photo_suivie is not None:
+                    nouvelle = await asyncio.to_thread(prendre_photo_suivie, suivi.progression)
+                else:
+                    suivi.progression("decouverte", "debut", None)
+                    nouvelle = await asyncio.to_thread(prendre_photo)
+                    suivi.progression(
+                        "decouverte", "fin", f"{len(nouvelle.equipements)} équipement(s)"
+                    )
+                if not nouvelle.equipements:
+                    suivi.echouer(
+                        "Aucun équipement n'a répondu : vérifie la plage, la communauté SNMP "
+                        "et que le réseau est joignable."
+                    )
+                    return
+                suivi.progression("correlation", "debut", None)
+                memoire.recevoir(nouvelle)
+                suivi.progression(
+                    "correlation", "fin", f"{len(memoire.incidents)} incident(s) ouvert(s)"
+                )
+                suivi.progression("carte", "debut", None)
+                carte = construire_carte(
+                    nouvelle, memoire.racine, list(memoire.incidents.values()), memoire.positions
+                )
+                suivi.progression(
+                    "carte",
+                    "fin",
+                    f"{len(carte.sites)} site(s), {len(carte.liens)} câble(s)",
+                )
+            suivi.terminer()
+        except Exception:
+            journal.exception("L'analyse du réseau a échoué")  # le détail reste dans le journal
+            suivi.echouer(
+                "L'analyse a échoué : le réseau n'a pas répondu comme prévu. "
+                "Vérifie la plage, la communauté SNMP et la connexion."
+            )
+
+    taches: set[asyncio.Task[None]] = set()  # garde une référence : sinon la tâche peut disparaître
+
+    @app.post("/analyse", status_code=202)
+    async def lancer_analyse() -> EtatAnalyse:
+        """Lance UNE analyse du réseau en arrière-plan ; 409 si une analyse tourne déjà."""
+        if not suivi.demarrer():
+            raise HTTPException(status_code=409, detail="Une analyse est déjà en cours")
+        tache = asyncio.create_task(analyser())
+        taches.add(tache)
+        tache.add_done_callback(taches.discard)
+        return suivi.etat()
+
+    @app.get("/analyse/etat")
+    def lire_etat_analyse() -> EtatAnalyse:
+        """L'avancement de l'analyse : les phases faites, leur résultat, l'erreur éventuelle."""
+        return suivi.etat()
 
     @app.get("/etat")
     def lire_etat() -> EtatReseau:

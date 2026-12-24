@@ -2,12 +2,23 @@
 
 import shutil
 import subprocess
+import time
 
 import pytest
 from fastapi.testclient import TestClient
 
 from zeus_app import demo
 from zeus_app.api import DOSSIER_WEB
+
+
+def analyser_la_demo(client: TestClient) -> None:
+    """Lance l'analyse de la démo (la carte est vide avant) et attend qu'elle soit finie."""
+    client.post("/analyse")  # 409 si une autre tourne déjà : sans importance
+    for _ in range(200):
+        if not client.get("/analyse/etat").json()["en_cours"]:
+            return
+        time.sleep(0.05)
+    raise AssertionError("l'analyse de la démo ne se termine pas")
 
 
 def test_la_racine_sert_la_page_html() -> None:
@@ -36,6 +47,7 @@ def test_les_fichiers_de_la_page_sont_servis() -> None:
 
 def test_les_routes_de_l_api_ne_sont_pas_masquees_par_la_page() -> None:
     with TestClient(demo.app) as client:
+        analyser_la_demo(client)
         etat = client.get("/etat")
         carte = client.get("/carte")
         fiche = client.get("/equipements/rt-dc")
@@ -55,6 +67,7 @@ def test_un_fichier_inexistant_donne_404() -> None:
 
 def test_la_demo_a_trois_sites_un_equipement_down_et_un_lent() -> None:
     with TestClient(demo.app) as client:
+        analyser_la_demo(client)
         carte = client.get("/carte").json()
     assert {site["nom"] for site in carte["sites"]} == {"DC", "LIL", "PAR"}
     etats = {e["id"]: e["etat"] for site in carte["sites"] for e in site["equipements"]}
@@ -67,6 +80,7 @@ def test_la_demo_a_trois_sites_un_equipement_down_et_un_lent() -> None:
 def test_les_incidents_de_la_demo_restent_ouverts() -> None:
     # La photo de démonstration est cohérente avec ses incidents : rien ne les ferme.
     with TestClient(demo.app) as client:
+        analyser_la_demo(client)
         client.get("/carte")
         ouverts = {incident["id"] for incident in client.get("/incidents").json()}
         fermes = client.get("/incidents/historique").json()
@@ -283,3 +297,16 @@ def test_le_decor_anime_n_existe_que_dans_la_demo() -> None:
     assert 'id="badge-demo"' in html
     assert "DÉMO" in html  # le libellé affiché en permanence
     assert "badge-demo').hidden = false" in carte  # montré dès que le décor est branché
+
+
+def test_la_demo_est_vide_avant_l_analyse_puis_construite_par_le_vrai_pipeline() -> None:
+    with TestClient(demo.app) as client:
+        avant = client.get("/analyse/etat").json()
+        analyser_la_demo(client)
+        etat = client.get("/analyse/etat").json()
+    assert len(avant["phases"]) == 5  # les cinq phases existent avant même le premier clic
+    details = {p["id"]: p["detail"] for p in etat["phases"]}
+    assert details["decouverte"] == "10 équipement(s) trouvé(s)"
+    assert details["liens"] == "9 câble(s) trouvé(s)"
+    assert details["correlation"] == "3 incident(s) ouvert(s)"
+    assert details["carte"] == "3 site(s), 9 câble(s)"

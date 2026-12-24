@@ -267,6 +267,6 @@ def test_le_mode_est_reel_par_defaut_et_demo_seulement_pour_la_demonstration() -
     from zeus_app import demo
 
     with TestClient(creer_api(fausse_photo)) as client:
-        assert client.get("/mode").json() == {"demo": False}
+        assert client.get("/mode").json() == {"demo": False, "analyse_manuelle": False}
     with TestClient(demo.app) as client:
-        assert client.get("/mode").json() == {"demo": True}
+        assert client.get("/mode").json() == {"demo": True, "analyse_manuelle": True}
