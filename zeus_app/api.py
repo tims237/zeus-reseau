@@ -26,7 +26,7 @@ from pathlib import Path
 from fastapi import FastAPI, HTTPException
 from fastapi.staticfiles import StaticFiles
 
-from briques.b03_supervision import comparer, verifier_seuils
+from briques.b03_supervision import comparer, etat_initial, verifier_seuils
 from zeus_app.carte import PositionsMemorisees, construire_carte
 from zeus_app.correlation import correler
 from zeus_core.modeles import Carte, Equipement, EtatReseau, Incident, Lien
@@ -55,7 +55,14 @@ class Memoire:
 
     def recevoir(self, nouvelle: EtatReseau) -> None:
         """Range une nouvelle photo, et met à jour le registre des incidents."""
-        if self.derniere is not None:  # la toute première photo n'a rien à comparer
+        if self.derniere is None:
+            # Première photo : rien à comparer, on ne retient que les indices solides (voir B3).
+            evenements = etat_initial(nouvelle.releves, nouvelle.liens) + verifier_seuils(
+                nouvelle.releves, SEUIL_CPU, SEUIL_LATENCE_MS
+            )
+            for incident in correler(evenements, nouvelle.liens, self.racine):
+                self.incidents.setdefault(incident.id, incident)
+        else:
             # Les événements : ce qui a changé depuis la photo précédente, et ce qui
             # dépasse un seuil sur la nouvelle.
             evenements = comparer(self.derniere.releves, nouvelle.releves) + verifier_seuils(

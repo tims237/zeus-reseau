@@ -94,11 +94,18 @@ def photo_a(minute: int, cable_ok: bool, latence_lil: float = 2.0) -> EtatReseau
     )
 
 
-def test_premiere_photo_aucun_incident() -> None:
-    # Rien à comparer : pas d'événement, donc pas d'incident.
+def test_premiere_photo_sans_panne_aucun_incident() -> None:
+    memoire = Memoire("rt-dc")
+    memoire.recevoir(photo_a(0, cable_ok=True))
+    assert memoire.incidents == {}
+
+
+def test_premiere_photo_avec_un_cable_connu_coupe_ouvre_un_incident() -> None:
+    # Pas de photo précédente, mais le câble est connu (LLDP) et ses deux bouts sont tombés :
+    # c'est un indice solide, l'analyse doit l'annoncer.
     memoire = Memoire("rt-dc")
     memoire.recevoir(photo_a(0, cable_ok=False))
-    assert memoire.incidents == {}
+    assert list(memoire.incidents) == ["cable:rt-dc/ethernet-1/1~rt-lil/ethernet-1/1"]
 
 
 def test_cable_coupe_un_incident() -> None:

@@ -14,7 +14,7 @@ Comme B1 et B2, B3 passe par une sonde : la vraie interroge le réseau en SNMP
 from datetime import datetime
 from typing import Protocol
 
-from zeus_core.modeles import Evenement, Releve
+from zeus_core.modeles import Evenement, Lien, Releve
 
 
 class SondeSupervision(Protocol):
@@ -86,6 +86,30 @@ def comparer(avant: list[Releve], apres: list[Releve]) -> list[Evenement]:
                 evenements.append(_evenement(nouveau, "port_down", interface=port))
             elif etait_up is False and est_up:
                 evenements.append(_evenement(nouveau, "port_up", interface=port))
+    return evenements
+
+
+def etat_initial(releves: list[Releve], liens: list[Lien]) -> list[Evenement]:
+    """Les événements de la TOUTE PREMIÈRE photo, quand il n'y a rien à comparer.
+
+    Un port « down » n'est pas forcément une panne : la plupart des ports d'un switch ne sont
+    pas branchés, ou sont coupés par l'admin (et la sonde ne lit pas ifAdminStatus). On ne
+    signale donc que ce qui est un INDICE solide :
+    - un équipement découvert qui ne répond plus (injoignable) ;
+    - un port tombé qui est le bout d'un câble connu (vu par LLDP) : un câble attendu est coupé.
+    Un port tombé sans câble connu ne crée rien. Les seuils CPU et latence sont vérifiés à part.
+    """
+    cables = {(lien.equipement_a, lien.interface_a) for lien in liens} | {
+        (lien.equipement_b, lien.interface_b) for lien in liens
+    }
+    evenements: list[Evenement] = []
+    for r in releves:
+        if not r.repond:
+            evenements.append(_evenement(r, "injoignable"))
+            continue
+        for port, est_up in r.interfaces.items():
+            if not est_up and (r.equipement_id, port) in cables:
+                evenements.append(_evenement(r, "port_down", interface=port))
     return evenements
 
 
