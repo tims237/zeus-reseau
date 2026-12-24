@@ -17,7 +17,9 @@ class Emplacement(BaseModel):
 
     site: str  # obligatoire : pas de valeur par défaut
     batiment: str | None = None  # facultatif : vaut None (rien) si on ne le donne pas
-    etage: int | None = Field(default=None, ge=0)  # ge=0 : 0 (le RDC) ou plus
+    # 0 (le RDC) à 200 : le texte vient de l'équipement, une borne évite un étage absurde
+    # (la page 3D dessinerait autant d'étages).
+    etage: int | None = Field(default=None, ge=0, le=200)
     salle: str | None = None  # facultatif : la salle, par exemple "SalleServeur"
     baie: str | None = None
     position_u: int | None = Field(default=None, ge=1, le=60)  # entre 1 et 60

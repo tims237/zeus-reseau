@@ -47,6 +47,15 @@ def test_syslocation_vide_refuse() -> None:
         lire_syslocation("   ")
 
 
+def test_etage_absurde_refuse() -> None:
+    # Le texte vient de l'équipement : un étage énorme est refusé (200 au maximum).
+    assert lire_syslocation("LIL/BatA/E200").etage == 200
+    with pytest.raises(ValueError):
+        lire_syslocation("LIL/BatA/E201")
+    with pytest.raises(ValueError):
+        lire_syslocation("LIL/BatA/E999999999")
+
+
 def test_etage_illisible_refuse() -> None:
     # « deuxieme » n'est ni RDC ni E suivi d'un numéro.
     with pytest.raises(ValueError):

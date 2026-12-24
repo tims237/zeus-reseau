@@ -3,7 +3,13 @@
 // le fondu, puis la scène 3D. « Passer », la vitesse et le mode sans animation n'ont donc
 // qu'une chose à faire : choisir `t`. Les données de l'API entrent par textContent seulement.
 import * as THREE from './vendor/three.module.min.js';
-import { dureeTotale, etapesDeLocalisation, legendeFinale, nombreEtages } from './etapes.js';
+import {
+  dureeTotale,
+  etageDessine,
+  etapesDeLocalisation,
+  legendeFinale,
+  nombreEtages,
+} from './etapes.js';
 
 const CLE_VITESSE = 'zeus.vitesse3d';
 const VITESSES = ['0.5', '1', '2'];
@@ -156,7 +162,7 @@ function construireScene({ emplacement, etat }, indexPort) {
   scene.add(soleil);
 
   const n = nombreEtages(emplacement.etage);
-  const cible = emplacement.etage ?? 0; // sans étage connu, on montre le rez-de-chaussée
+  const cible = etageDessine(emplacement.etage); // sans étage connu : le rez-de-chaussée
   const pile = new THREE.Group(); // les étages restés en place
   const toit = new THREE.Group(); // le toit et les étages au-dessus : ils se soulèvent
   const etageCible = creerEtage(true);

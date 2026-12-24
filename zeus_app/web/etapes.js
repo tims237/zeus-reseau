@@ -13,9 +13,22 @@ export const DUREES = {
   port: 1.9, // le port en panne s'allume
 };
 
-/** Nombre d'étages dessinés : au moins 3, et toujours un de plus que l'étage de l'équipement. */
+/** Plafond du nombre d'étages dessinés : l'étage vient de l'équipement, la boucle reste bornée. */
+export const ETAGES_MAX = 20;
+
+/**
+ * Nombre d'étages dessinés : au moins 3, un de plus que l'étage de l'équipement, au plus
+ * ETAGES_MAX (la légende, elle, garde le vrai numéro d'étage).
+ */
 export function nombreEtages(etage) {
-  return Math.max((etage ?? 0) + 1, 3);
+  const demande = Number.isFinite(etage) ? etage + 1 : 1;
+  return Math.min(Math.max(demande, 3), ETAGES_MAX);
+}
+
+/** L'étage qu'on dessine comme « cible » : le vrai étage, ramené dans la pile dessinée. */
+export function etageDessine(etage) {
+  const n = nombreEtages(etage);
+  return Math.min(Math.max(Number.isFinite(etage) ? etage : 0, 0), n - 1);
 }
 
 /** Le premier incident OUVERT qui nomme un port de cet équipement, ou null. */
