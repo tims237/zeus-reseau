@@ -456,7 +456,7 @@ async function envoyerInformaticien() {
   if (!incidentFiche || idFicheOuverte === null) return;
   boutonInformaticien.disabled = true;
   try {
-    const reponse = await fetch(`/incidents/${encodeURI(incidentFiche.id)}/intervention`, POST);
+    const reponse = await fetch(`/incidents/${encodeURIComponent(incidentFiche.id)}/intervention`, POST);
     if (!reponse.ok) throw new Error(`Intervention : ${reponse.status}`);
     const demande = await reponse.json();
     messageIntervention.textContent = `Demande enregistrée. L'envoi de notifications arrivera en phase 3. Intervention demandée à ${heure(demande.demandee_le)}`;

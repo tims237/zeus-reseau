@@ -132,7 +132,8 @@ def test_une_intervention_se_cree_une_seule_fois_par_incident() -> None:
         client.post("/analyse", headers=ACTION)
         attendre_la_fin(client)
         incident = "port:rt-lil/e1-2"  # l'identifiant contient un « / »
-        premiere = client.post(f"/incidents/{incident}/intervention", headers=ACTION)
+        # la page encode l'identifiant (le « / » devient %2F) : la route doit le retrouver
+        premiere = client.post("/incidents/port%3Art-lil%2Fe1-2/intervention", headers=ACTION)
         deuxieme = client.post(f"/incidents/{incident}/intervention", headers=ACTION)
         liste = client.get("/interventions").json()
     assert premiere.status_code == 201
