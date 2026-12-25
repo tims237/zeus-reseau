@@ -233,7 +233,7 @@ function appliquer(carte, diff) {
   for (const lien of carte.liens) {
     const a = points.get(lien.equipement_a);
     const b = points.get(lien.equipement_b);
-    if (a && b) voulus.set(cleCable(lien), { a, b });
+    if (a && b) voulus.set(cleCable(lien), { a, b, coupe: lien.etat === 'coupe' });
   }
   // Un câble entre deux sites est courbé : droit, il passerait derrière les équipements
   // de l'autre site et ferait croire à une chaîne.
@@ -259,6 +259,7 @@ function appliquer(carte, diff) {
       cablesAffiches.set(cle, chemin);
     }
     chemin.setAttribute('d', trace(cable));
+    chemin.setAttribute('class', cable.coupe ? 'cable cable-coupe' : 'cable'); // coupé : rouge pointillé
   }
 }
 
@@ -598,6 +599,8 @@ async function majIntervention(id, jeton) {
     const demandes = await rDemandes.json();
     incidentFiche = incidents.find((i) => i.interface === null) ?? incidents[0] ?? null;
     if (!incidentFiche) return; // pas de panne : rien à envoyer
+    ajouterLigne('Incident', incidentFiche.titre || incidentFiche.id);
+    if (incidentFiche.symptomes?.length) ajouterLigne('Symptômes', incidentFiche.symptomes.join(' ; '));
     const demande = demandes.find((d) => d.incident_id === incidentFiche.id && d.statut === 'demandee');
     boutonInformaticien.hidden = false;
     boutonInformaticien.disabled = Boolean(demande);
@@ -630,6 +633,27 @@ const carteVide = document.querySelector('#vide');
 const listePhases = document.querySelector('#phases');
 const erreurAnalyse = document.querySelector('#vide-erreur');
 const boutonsAnalyse = [document.querySelector('#analyser'), document.querySelector('#analyser-grand')];
+const bandeauPartiel = document.querySelector('#bandeau-partiel');
+const boutonReessayer = document.querySelector('#reessayer');
+
+/** Analyse « terminée, partielle » : on dit ce qui n'a pas répondu et pourquoi, jamais « terminée » tout court. */
+function afficherBandeauPartiel(etat) {
+  const partielle = etat?.partielle === true;
+  bandeauPartiel.hidden = !partielle;
+  if (!partielle) return;
+  const n = etat.muets.length;
+  document.querySelector('#bandeau-partiel-titre').textContent =
+    n > 0
+      ? `Analyse partielle : ${n} équipement(s) n'ont pas répondu`
+      : 'Analyse partielle : le résultat est peut-être incomplet';
+  document.querySelector('#bandeau-partiel-liste').replaceChildren(
+    ...etat.problemes.map((texte) => {
+      const li = document.createElement('li');
+      li.textContent = texte;
+      return li;
+    }),
+  );
+}
 
 /** Affiche les phases telles que l'API les rapporte : jamais de pourcentage, seulement ce qui est fait. */
 function afficherPhases(phases) {
@@ -652,6 +676,8 @@ const pause = (ms) => new Promise((resolve) => window.setTimeout(resolve, ms));
 /** Lance une analyse, suit ses phases réelles, puis dessine (ou compare) la carte. */
 async function analyser() {
   reglerBoutonsAnalyse(false);
+  boutonReessayer.disabled = true;
+  bandeauPartiel.hidden = true; // le résultat précédent n'est plus d'actualité
   erreurAnalyse.hidden = true;
   document.querySelector('#vide-titre').textContent = carteActuelle === null ? 'Analyse du réseau…' : 'Nouvelle analyse…';
   document.querySelector('#vide-texte').hidden = true;
@@ -668,6 +694,7 @@ async function analyser() {
       afficherPhases(etat.phases);
     } while (etat.en_cours);
     if (etat.erreur) throw new Error(etat.erreur);
+    afficherBandeauPartiel(etat);
     // Les phases terminées restent lisibles un instant avant le dessin (une analyse rapide passerait inaperçue).
     if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches) await pause(1500);
     carteVide.hidden = true;
@@ -680,10 +707,11 @@ async function analyser() {
     document.querySelector('#vide-titre').textContent = carteActuelle === null ? 'Aucun réseau analysé' : 'Analyse échouée';
   } finally {
     reglerBoutonsAnalyse(true);
+    boutonReessayer.disabled = false;
     if (carteActuelle !== null) document.querySelector('#analyser').textContent = 'Réanalyser';
   }
 }
-for (const b of boutonsAnalyse) b.addEventListener('click', () => void analyser());
+for (const b of [...boutonsAnalyse, boutonReessayer]) b.addEventListener('click', () => void analyser());
 
 /** Au démarrage : en mode « analyse manuelle », la carte reste vide tant qu'aucune analyse n'a abouti. */
 async function preparerAnalyse() {
@@ -695,6 +723,7 @@ async function preparerAnalyse() {
     const etat = await (await fetch('/analyse/etat', { cache: 'no-store' })).json();
     if (etat.terminee) {
       boutonsAnalyse[0].textContent = 'Réanalyser';
+      afficherBandeauPartiel(etat);
       return;
     }
     pret = false; // pas d'analyse faite : on ne demande pas /carte (elle répondrait 503)

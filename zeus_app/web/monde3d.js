@@ -638,7 +638,7 @@ export function creerMonde3d({ conteneur, couche, zone, rappels }) {
       const eb = equipements.get(lien.equipement_b);
       const cle = cleCable(lien);
       voulus.add(cle);
-      tracerLien(cle, a, b, ea.site !== eb.site, ea.etat === 'down' || eb.etat === 'down');
+      tracerLien(cle, a, b, ea.site !== eb.site, ea.etat === 'down' || eb.etat === 'down' || lien.etat === 'coupe');
     }
     for (const [cle, l] of liens) {
       if (voulus.has(cle)) continue;

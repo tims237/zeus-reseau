@@ -21,7 +21,7 @@ def photo(minute: int, liens: list[Lien], ports_up: bool = True, muet: str | Non
     for nom in noms:
         ports = {E11: ports_up} if nom != "rt-lil" else {E11: ports_up, "ethernet-1/2": True}
         if nom == "sw-lil":
-            ports = {E11: True}
+            ports = {E11: True, "ethernet-1/2": True}
         releves.append(
             Releve(equipement_id=nom, horodatage=h, repond=nom != muet, interfaces=ports)
         )
@@ -110,3 +110,24 @@ def test_un_reseau_jamais_vu_n_a_aucun_cable_coupe() -> None:
     m.recevoir(photo(0, []))
     assert m.derniere is not None and m.derniere.liens == []
     assert m.incidents == {}
+
+
+def test_un_voisin_lldp_dont_le_port_n_existe_pas_n_est_pas_retenu() -> None:
+    m = Memoire("rt-dc")
+    faux = Lien(equipement_a="rt-dc", interface_a="inventé", equipement_b="rt-lil", interface_b=E11)
+    m.recevoir(photo(0, [faux]))
+    assert m.liens_connus == {}  # port inconnu de rt-dc : on n'en fait pas un câble « connu »
+    m.recevoir(photo(1, []))
+    assert m.incidents == {}  # et donc jamais un faux câble coupé
+
+
+def test_un_nouveau_voisin_sur_un_port_remplace_l_ancien_cable() -> None:
+    m = memoire_avec_reseau_sain()
+    autre = Lien(
+        equipement_a="rt-dc", interface_a=E11, equipement_b="sw-lil", interface_b="ethernet-1/2"
+    )  # rt-dc e1-1 a changé de voisin : on a rebranché
+    m.recevoir(photo(1, [autre, LIL_SW]))
+    assert m.incidents == {}
+    assert (
+        len(m.liens_connus) == 2
+    )  # rt-dc↔sw-lil et rt-lil↔sw-lil ; l'ancien rt-dc↔rt-lil a disparu

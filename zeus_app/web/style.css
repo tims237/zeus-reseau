@@ -282,6 +282,17 @@ body.localisation #panneau { visibility: hidden; }
 #phases li::before { display: inline-block; width: 1.4em; content: "○"; }
 #phases li[data-etat="en_cours"]::before { content: "…"; }
 #phases li[data-etat="fait"]::before { content: "✓"; color: var(--ok, #1a9d55); }
+#bandeau-partiel {
+  margin: 8px 24px 0; padding: 10px 16px; border-radius: 12px; border: 1px solid #e3a32b;
+  background: #fff4d6; color: #5a3d00; display: grid; grid-template-columns: 1fr auto; gap: 4px 16px; align-items: start;
+}
+#bandeau-partiel-titre { margin: 0; font-weight: 700; }
+#bandeau-partiel-liste { grid-column: 1; margin: 0; padding-left: 18px; font-size: .9rem; }
+#reessayer { grid-column: 2; grid-row: 1 / span 2; align-self: center; padding: 8px 16px; border: 0; border-radius: 999px;
+  background: #8a5a00; color: #fff; cursor: pointer; font-weight: 600; }
+#reessayer:disabled { opacity: .5; cursor: wait; }
+#bandeau-partiel[hidden] { display: none; }
+.cable-coupe { stroke: var(--down, #d33); stroke-dasharray: 8 6; opacity: 1; }
 #vide-erreur { color: var(--down, #d33); font-weight: 600; }
 #analyser-grand, #analyser, #informaticien {
   padding: 12px 24px; border: 0; border-radius: 999px; background: var(--brand); color: #fff; cursor: pointer;

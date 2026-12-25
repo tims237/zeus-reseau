@@ -51,6 +51,7 @@ DOSSIER_WEB = Path(__file__).parent / "web"
 
 SEUIL_CPU = 85  # en %, les mêmes seuils pour ouvrir et pour fermer un incident « lent »
 SEUIL_LATENCE_MS = 120
+MAX_LIENS_CONNUS = 2000  # plafond de câbles gardés en mémoire : un LLDP fou ne la remplit pas
 
 
 class Memoire:
@@ -124,8 +125,18 @@ class Memoire:
         bout est muet, c'est la panne de l'équipement qui explique, pas un incident de câble.
         """
         vus = {_cle_lien(lien) for lien in photo.liens}
+        ports_lus = {(r.equipement_id, p) for r in photo.releves for p in r.interfaces}
         for lien in photo.liens:
-            self.liens_connus[_cle_lien(lien)] = lien
+            bouts = {(lien.equipement_a, lien.interface_a), (lien.equipement_b, lien.interface_b)}
+            # On ne retient qu'un câble crédible : ses deux ports existent vraiment chez leurs
+            # équipements (lus par SNMP), ce qui écarte un voisin LLDP inventé ou mal écrit.
+            if not bouts <= ports_lus:
+                continue
+            # Un port n'a qu'un voisin : un nouveau voisin remplace l'ancien câble de ce port.
+            for cle in [c for c in self.liens_connus if c & bouts and c != _cle_lien(lien)]:
+                del self.liens_connus[cle]
+            if len(self.liens_connus) < MAX_LIENS_CONNUS or _cle_lien(lien) in self.liens_connus:
+                self.liens_connus[_cle_lien(lien)] = lien
         presents = {e.id for e in photo.equipements} | {r.equipement_id for r in photo.releves}
         repondent = {r.equipement_id for r in photo.releves if r.repond}
         coupes = [
@@ -240,6 +251,7 @@ def creer_api(
     demo: bool = False,
     analyse_manuelle: bool = False,
     prendre_photo_suivie: Callable[[Progression], EtatReseau] | None = None,
+    routes_en_plus: Callable[[FastAPI], None] | None = None,
 ) -> FastAPI:
     """Fabrique l'API, avec la fonction qui prend une photo et l'intervalle entre deux photos.
 
@@ -251,6 +263,8 @@ def creer_api(
     « analyse_manuelle » : aucune photo au démarrage, la carte reste vide (503) jusqu'à ce que
     l'utilisateur lance POST /analyse. « prendre_photo_suivie » est comme prendre_photo mais note
     ses phases réelles au fur et à mesure (sinon l'analyse n'a qu'une phase de collecte).
+    « routes_en_plus » : ajoute des routes avant le dossier web (la démonstration y met ses
+    scénarios de panne simulée).
     """
     if memoire is None:
         memoire = Memoire(racine)
@@ -508,6 +522,8 @@ def creer_api(
         return detail_emplacement(nom)
 
     # La page web de la carte : ces fichiers sont servis tels quels (« / » donne index.html).
+    if routes_en_plus is not None:
+        routes_en_plus(app)
     # Le mount vient APRÈS toutes les routes : une route déclarée avant gagne toujours,
     # sinon /etat, /carte… seraient avalés par les fichiers statiques.
     app.mount("/", StaticFiles(directory=DOSSIER_WEB, html=True), name="web")

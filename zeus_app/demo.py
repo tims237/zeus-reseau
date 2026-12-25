@@ -13,7 +13,9 @@ est tombé sur rt-lil (e1-2, un câble connu) ; rt-lil a un emplacement complet 
 
 from datetime import datetime
 
-from zeus_app.api import creer_api
+from fastapi import Depends, FastAPI, HTTPException
+
+from zeus_app.api import creer_api, exiger_action_locale
 from zeus_app.collecte import Progression, collecter
 from zeus_core.modeles import EtatReseau, TypeEquipement
 
@@ -90,6 +92,8 @@ _PANNE = "ap-lil-02"  # ne répond plus (SNMP muet)
 _LENT = "sw-par"  # CPU et latence au-dessus des seuils
 _PORT_EQUIPEMENT = "rt-lil"
 _PORT = "e1-2"  # port tombé, bout d'un câble connu
+_CABLE_SCENARIO = ("rt-dc", "e1-2", "rt-par", "e1-1")  # le câble que le scénario coupe
+_MUET_SCENARIO = "cam-par-01"  # l'équipement qui, au scénario « partielle », ne répond plus
 
 PLAGE = "10.0.0.0/24"
 
@@ -112,10 +116,14 @@ class SondeDemo:
     def __init__(self) -> None:
         self.adresses: dict[str, str] = {}
         self._par_ip = {f"10.0.0.{n}": e for n, e in enumerate(_EQUIPEMENTS, start=1)}
+        # Scénarios de la démonstration (voir /demo/scenario) : DÉMO seulement, simulés.
+        self.cable_coupe = False
+        self.decouverte_muette: set[str] = set()  # des noms qui ne répondent plus du tout
 
     # Pour B1
     def ping(self, ip: str) -> bool:
-        return ip in self._par_ip
+        equipement = self._par_ip.get(ip)
+        return equipement is not None and equipement[0] not in self.decouverte_muette
 
     def lire_sysinfo(self, ip: str) -> dict[str, str] | None:
         equipement = self._par_ip.get(ip)
@@ -135,6 +143,8 @@ class SondeDemo:
     def voisins_lldp(self, equipement: str) -> list[dict[str, str]]:
         voisins = []
         for a, pa, b, pb in _CABLES:
+            if self.cable_coupe and (a, pa, b, pb) == _CABLE_SCENARIO:
+                continue  # LLDP ne voit plus ce câble
             if a == equipement:
                 voisins.append({"port_local": pa, "voisin": b, "port_voisin": pb})
             elif b == equipement:
@@ -144,7 +154,11 @@ class SondeDemo:
     def etat_interfaces(self, equipement: str) -> dict[str, bool] | None:
         if equipement == _PANNE:
             return None  # ne répond plus en SNMP
-        ports = {v["port_local"]: True for v in self.voisins_lldp(equipement)}
+        ports = {}
+        for a, pa, b, pb in _CABLES:
+            if equipement in (a, b):
+                coupe = self.cable_coupe and (a, pa, b, pb) == _CABLE_SCENARIO
+                ports[pa if a == equipement else pb] = not coupe  # câble coupé : port tombé
         if equipement == _PORT_EQUIPEMENT:
             ports[_PORT] = False  # le port tombé
         return ports
@@ -169,6 +183,24 @@ def _photo_suivie(progression: Progression) -> EtatReseau:
     return collecter(PLAGE, _sonde, datetime.now(), progression)
 
 
+def _scenarios(app: FastAPI) -> None:
+    """Routes de DÉMONSTRATION : simulent une coupure ou un équipement muet. Absentes en vrai."""
+
+    @app.post("/demo/scenario/{nom}", dependencies=[Depends(exiger_action_locale)])
+    def scenario(nom: str) -> dict[str, str]:
+        if nom == "cable-coupe":
+            _sonde.cable_coupe = True
+        elif nom == "cable-retabli":
+            _sonde.cable_coupe = False
+        elif nom == "partielle":
+            _sonde.decouverte_muette = {_MUET_SCENARIO}
+        elif nom == "complete":
+            _sonde.decouverte_muette = set()
+        else:
+            raise HTTPException(status_code=404, detail="Scénario inconnu")
+        return {"scenario": nom}
+
+
 app = creer_api(
     _photo,
     racine=RACINE,
@@ -176,4 +208,5 @@ app = creer_api(
     demo=True,
     analyse_manuelle=True,
     prendre_photo_suivie=_photo_suivie,
+    routes_en_plus=_scenarios,
 )

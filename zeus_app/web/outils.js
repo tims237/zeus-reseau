@@ -129,14 +129,15 @@ export function brancherDock({ dock, panneau, titre, liste, donnees, actions }) 
       );
       if (ouvert !== 'journal') return;
       const date = (iso) => new Date(iso).toLocaleString('fr-FR');
+      const symptomes = (i) => (i.symptomes?.length ? ` (symptômes : ${i.symptomes.join(' ; ')})` : '');
       const heure = (iso) => new Date(iso).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
       const items = [
         ...demandes.map((d) => ({
           i: { equipement_id: d.equipement_id, gravite: 'lent' },
           texte: `Intervention ${d.statut === 'close' ? 'close' : 'demandée'} · ${d.motif} · à ${heure(d.demandee_le)}`,
         })),
-        ...ouverts.map((i) => ({ i, texte: `Ouvert · ${i.titre || i.id} · depuis le ${date(i.ouvert_le)}` })),
-        ...clos.map((i) => ({ i, texte: `Clos · ${i.titre || i.id} · le ${date(i.clos_le)}` })),
+        ...ouverts.map((i) => ({ i, texte: `Ouvert · ${i.titre || i.id}${symptomes(i)} · depuis le ${date(i.ouvert_le)}` })),
+        ...clos.map((i) => ({ i, texte: `Clos · ${i.titre || i.id}${symptomes(i)} · le ${date(i.clos_le)}` })),
       ];
       remplir('journal', items.map(({ i, texte }) => ligne('entree', texte, () => actions.equipement(i.equipement_id), i.gravite === 'down' ? 'down' : 'lent')), 'Aucun incident');
     } catch {

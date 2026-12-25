@@ -344,3 +344,25 @@ def test_la_fiche_propose_de_corriger_l_emplacement() -> None:
     assert "X-Zeus-Action" in carte  # les PUT et DELETE envoient l'en-tête exigé
     assert "Corrections perdues au redémarrage" in carte  # la page dit la vérité sur la persistance
     assert "pastille-corrige" in carte  # et non « pastille », déjà prise par la carte 3D
+
+
+def test_la_page_a_le_bandeau_d_analyse_partielle_et_le_bouton_reessayer() -> None:
+    html = (DOSSIER_WEB / "index.html").read_text(encoding="utf-8")
+    js = (DOSSIER_WEB / "carte.js").read_text(encoding="utf-8")
+    assert 'id="bandeau-partiel"' in html and 'role="alert"' in html
+    assert 'id="reessayer"' in html and ">Réessayer<" in html
+    assert "Analyse partielle :" in js and "n'ont pas répondu" in js
+    assert "cable-coupe" in js  # le câble coupé reste dessiné, en rouge pointillé
+
+
+def test_les_scenarios_de_la_demo_simulent_une_coupure_et_une_analyse_partielle() -> None:
+    with TestClient(demo.app) as client:
+        analyser_la_demo(client)
+        assert client.post("/demo/scenario/cable-coupe", headers=ACTION).status_code == 200
+        analyser_la_demo(client)
+        ids = [i["id"] for i in client.get("/incidents").json()]
+        liens = {(lien["equipement_a"], lien["etat"]) for lien in client.get("/liens").json()}
+        client.post("/demo/scenario/cable-retabli", headers=ACTION)
+        client.post("/demo/scenario/inexistant", headers=ACTION)
+    assert "cable:rt-dc/e1-2~rt-par/e1-1" in ids
+    assert ("rt-dc", "coupe") in liens
