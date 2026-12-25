@@ -131,3 +131,21 @@ def test_un_nouveau_voisin_sur_un_port_remplace_l_ancien_cable() -> None:
     assert (
         len(m.liens_connus) == 2
     )  # rt-dc↔sw-lil et rt-lil↔sw-lil ; l'ancien rt-dc↔rt-lil a disparu
+
+
+def test_un_cable_d_un_equipement_a_lui_meme_n_est_pas_retenu() -> None:
+    m = Memoire("rt-dc")
+    boucle = Lien(equipement_a="rt-dc", interface_a=E11, equipement_b="rt-dc", interface_b=E11)
+    m.recevoir(photo(0, [boucle]))
+    assert m.liens_connus == {}
+
+
+def test_un_voisin_revendique_ne_chasse_pas_un_cable_que_la_photo_voit_encore() -> None:
+    m = memoire_avec_reseau_sain()
+    # Un voisin « rt-dc ↔ sw-lil » revendique le port e1-1 de rt-lil, déjà pris par le vrai câble
+    # que la photo voit toujours : le vrai câble n'est pas oublié.
+    usurpe = Lien(
+        equipement_a="rt-dc", interface_a="ethernet-1/2", equipement_b="rt-lil", interface_b=E11
+    )
+    m.recevoir(photo(1, [DC_LIL, LIL_SW, usurpe]))
+    assert any(c == frozenset({("rt-dc", E11), ("rt-lil", E11)}) for c in m.liens_connus)

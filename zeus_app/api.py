@@ -51,6 +51,9 @@ DOSSIER_WEB = Path(__file__).parent / "web"
 
 SEUIL_CPU = 85  # en %, les mêmes seuils pour ouvrir et pour fermer un incident « lent »
 SEUIL_LATENCE_MS = 120
+MAX_LIENS_PAR_EQUIPEMENT = (
+    256  # et par équipement : un seul voisin bavard ne prend pas toute la place
+)
 MAX_LIENS_CONNUS = 2000  # plafond de câbles gardés en mémoire : un LLDP fou ne la remplit pas
 
 
@@ -132,11 +135,27 @@ class Memoire:
             # équipements (lus par SNMP), ce qui écarte un voisin LLDP inventé ou mal écrit.
             if not bouts <= ports_lus:
                 continue
-            # Un port n'a qu'un voisin : un nouveau voisin remplace l'ancien câble de ce port.
-            for cle in [c for c in self.liens_connus if c & bouts and c != _cle_lien(lien)]:
-                del self.liens_connus[cle]
-            if len(self.liens_connus) < MAX_LIENS_CONNUS or _cle_lien(lien) in self.liens_connus:
-                self.liens_connus[_cle_lien(lien)] = lien
+            if lien.equipement_a == lien.equipement_b:
+                continue  # un câble d'un équipement à lui-même : pas crédible
+            cle = _cle_lien(lien)
+            # Un port n'a qu'un voisin : un nouveau voisin remplace l'ancien câble de ce port,
+            # mais jamais un câble que cette même photo voit encore (pas d'éviction à sens unique).
+            for ancienne in [
+                c for c in self.liens_connus if c & bouts and c != cle and c not in vus
+            ]:
+                journal.warning("Un port a changé de voisin : l'ancien câble est oublié")
+                del self.liens_connus[ancienne]
+            deja = sum(
+                1
+                for c in self.liens_connus
+                if c != cle and {e for e, _ in c} & {lien.equipement_a, lien.equipement_b}
+            )
+            if cle in self.liens_connus or (
+                len(self.liens_connus) < MAX_LIENS_CONNUS and deja < MAX_LIENS_PAR_EQUIPEMENT
+            ):
+                self.liens_connus[cle] = lien
+            else:
+                journal.warning("Trop de câbles mémorisés : un nouveau câble n'est pas retenu")
         presents = {e.id for e in photo.equipements} | {r.equipement_id for r in photo.releves}
         repondent = {r.equipement_id for r in photo.releves if r.repond}
         coupes = [
