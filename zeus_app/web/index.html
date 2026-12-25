@@ -24,6 +24,7 @@
       <ul id="resultats" role="listbox" hidden></ul>
     </div>
     <p id="direct" class="direct" data-etat="attente"><span class="point" aria-hidden="true"></span><span id="direct-texte">En attente</span></p>
+    <button id="analyser" type="button" hidden>Analyser le réseau</button>
     <button id="theme" type="button">Thème : auto</button>
     <p id="horodatage">En attente de la carte…</p>
   </header>
@@ -40,6 +41,14 @@
     <svg id="carte" xmlns="http://www.w3.org/2000/svg" role="group" aria-label="Carte 2D du réseau"><g id="monde"></g></svg>
     <!-- La carte 3D (monde3d.js) : le canvas, puis les étiquettes (des boutons) posées dessus.
          Cachée tant que WebGL n'est pas confirmé ; sinon la carte SVG ci-dessus fait le secours. -->
+    <!-- Carte vide / analyse en cours : rien n'est dessiné avant que l'analyse ait trouvé quelque chose. -->
+    <section id="vide" aria-labelledby="vide-titre" hidden>
+      <h2 id="vide-titre">Aucun réseau analysé</h2>
+      <p id="vide-texte">Lance une analyse : ZeusRéseau interroge le réseau (SNMP, LLDP) puis dessine ce qu'il a trouvé.</p>
+      <ol id="phases" aria-live="polite"></ol>
+      <p id="vide-erreur" role="alert" hidden></p>
+      <button id="analyser-grand" type="button">Analyser le réseau</button>
+    </section>
     <div id="scene-monde" hidden></div>
     <div id="etiquettes3d" hidden></div>
     <!-- Fil d'Ariane de la descente jusqu'au port : se remplit à mesure que la caméra descend. -->
@@ -77,6 +86,8 @@
     <button id="fermer-panneau" type="button">Fermer</button>
     <div id="contenu-fiche"></div>
     <button id="localiser" type="button" disabled>Localiser</button>
+    <button id="informaticien" type="button" hidden>Envoyer un informaticien</button>
+    <p id="message-intervention" role="status"></p>
     <p id="message-localisation" role="status"></p>
   </aside>
   <!-- La 3D : le canvas est créé par localisation.js ; la légende est lue par les lecteurs d'écran. -->

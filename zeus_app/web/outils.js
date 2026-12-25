@@ -117,6 +117,9 @@ export function brancherDock({ dock, panneau, titre, liste, donnees, actions }) 
   async function ouvrirJournal() {
     remplir('journal', [], 'Chargement…');
     try {
+      const demandes = await fetch('/interventions', { cache: 'no-store' })
+        .then((r) => (r.ok ? r.json() : []))
+        .catch(() => []); // sans elles, le journal reste lisible
       const [ouverts, clos] = await Promise.all(
         ['/incidents', '/incidents/historique'].map(async (url) => {
           const r = await fetch(url, { cache: 'no-store' });
@@ -126,7 +129,12 @@ export function brancherDock({ dock, panneau, titre, liste, donnees, actions }) 
       );
       if (ouvert !== 'journal') return;
       const date = (iso) => new Date(iso).toLocaleString('fr-FR');
+      const heure = (iso) => new Date(iso).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
       const items = [
+        ...demandes.map((d) => ({
+          i: { equipement_id: d.equipement_id, gravite: 'lent' },
+          texte: `Intervention ${d.statut === 'close' ? 'close' : 'demandée'} · ${d.motif} · à ${heure(d.demandee_le)}`,
+        })),
         ...ouverts.map((i) => ({ i, texte: `Ouvert · ${i.titre || i.id} · depuis le ${date(i.ouvert_le)}` })),
         ...clos.map((i) => ({ i, texte: `Clos · ${i.titre || i.id} · le ${date(i.clos_le)}` })),
       ];

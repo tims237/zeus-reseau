@@ -27,6 +27,12 @@ const boutonFermer = document.querySelector('#fermer-panneau');
 const boutonPasser = document.querySelector('#passer-animation');
 const boutonLocaliser = document.querySelector('#localiser');
 const messageLocalisation = document.querySelector('#message-localisation');
+const boutonInformaticien = document.querySelector('#informaticien');
+const messageIntervention = document.querySelector('#message-intervention');
+const POST = { method: 'POST', headers: { 'X-Zeus-Action': '1' } }; // exigé par l'API sur toute modification
+let pret = true; // faux tant que la carte attend sa première analyse : on n'interroge pas /carte pour rien
+let modeDemo = false;
+let extensionDemo = null; // le décor de démonstration (camionnette), seulement en démo
 
 /** Crée un élément SVG avec ses attributs. */
 function el(nom, attributs = {}) {
@@ -291,6 +297,8 @@ function afficherFiche(id, fiche, message) {
   ficheCourante = fiche;
   boutonLocaliser.disabled = fiche === null; // « Localiser » a besoin de l'emplacement de la fiche
   messageLocalisation.textContent = '';
+  boutonInformaticien.hidden = true;
+  messageIntervention.textContent = '';
   const donnees = donneesEq.get(id);
   const emplacement = fiche?.emplacement ?? null;
   contenuFiche.replaceChildren();
@@ -330,7 +338,10 @@ async function ouvrirFiche(id) {
     const reponse = await fetch(`/equipements/${encodeURIComponent(id)}`);
     if (!reponse.ok) throw new Error(`Fiche : ${reponse.status}`);
     const fiche = await reponse.json();
-    if (jeton === jetonFiche) afficherFiche(id, fiche, null);
+    if (jeton === jetonFiche) {
+      afficherFiche(id, fiche, null);
+      void majIntervention(id, jeton);
+    }
   } catch {
     if (jeton === jetonFiche) afficherFiche(id, null, 'Fiche indisponible pour le moment.');
   }
@@ -377,7 +388,7 @@ function empreinte(carte) {
 
 /** Interroge l'API ; en cas de panne, garde l'ancien dessin et le dit. */
 async function charger() {
-  if (enCours) return;
+  if (enCours || !pret) return;
   enCours = true;
   try {
     const reponse = await fetch('/carte', { cache: 'no-store' });
@@ -409,6 +420,133 @@ async function charger() {
     voyant('perdu', 'Connexion perdue');
   } finally {
     enCours = false;
+  }
+}
+
+// ---------- Envoyer un informaticien ----------
+
+let incidentFiche = null; // l'incident ouvert de l'équipement de la fiche, s'il y en a un
+
+const heure = (iso) => new Date(iso).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
+
+/** Cherche l'incident ouvert de l'équipement et l'éventuelle demande ; règle le bouton et le message. */
+async function majIntervention(id, jeton) {
+  incidentFiche = null;
+  try {
+    const [rIncidents, rDemandes] = await Promise.all([
+      fetch('/incidents', { cache: 'no-store' }),
+      fetch('/interventions', { cache: 'no-store' }),
+    ]);
+    if (!rIncidents.ok || !rDemandes.ok || jeton !== jetonFiche) return;
+    const incidents = (await rIncidents.json()).filter((i) => i.equipement_id === id);
+    const demandes = await rDemandes.json();
+    incidentFiche = incidents.find((i) => i.interface === null) ?? incidents[0] ?? null;
+    if (!incidentFiche) return; // pas de panne : rien à envoyer
+    const demande = demandes.find((d) => d.incident_id === incidentFiche.id && d.statut === 'demandee');
+    boutonInformaticien.hidden = false;
+    boutonInformaticien.disabled = Boolean(demande);
+    messageIntervention.textContent = demande ? `Intervention demandée à ${heure(demande.demandee_le)}` : '';
+  } catch {
+    // sans ces informations, la fiche reste utilisable : seul le bouton manque
+  }
+}
+
+/** Enregistre la demande (rien n'est envoyé à personne avant la phase 3) et, en démo, envoie la camionnette. */
+async function envoyerInformaticien() {
+  if (!incidentFiche || idFicheOuverte === null) return;
+  boutonInformaticien.disabled = true;
+  try {
+    const reponse = await fetch(`/incidents/${encodeURI(incidentFiche.id)}/intervention`, POST);
+    if (!reponse.ok) throw new Error(`Intervention : ${reponse.status}`);
+    const demande = await reponse.json();
+    messageIntervention.textContent = `Demande enregistrée. L'envoi de notifications arrivera en phase 3. Intervention demandée à ${heure(demande.demandee_le)}`;
+    if (modeDemo && demande.site) extensionDemo?.envoyerCamionnette?.(demande.site);
+  } catch {
+    messageIntervention.textContent = "La demande n'a pas pu être enregistrée.";
+    boutonInformaticien.disabled = false;
+  }
+}
+boutonInformaticien.addEventListener('click', () => void envoyerInformaticien());
+
+// ---------- Analyse du réseau (bouton « Analyser le réseau ») ----------
+
+const carteVide = document.querySelector('#vide');
+const listePhases = document.querySelector('#phases');
+const erreurAnalyse = document.querySelector('#vide-erreur');
+const boutonsAnalyse = [document.querySelector('#analyser'), document.querySelector('#analyser-grand')];
+
+/** Affiche les phases telles que l'API les rapporte : jamais de pourcentage, seulement ce qui est fait. */
+function afficherPhases(phases) {
+  listePhases.replaceChildren(
+    ...phases.map((p) => {
+      const li = document.createElement('li');
+      li.dataset.etat = p.etat;
+      li.textContent = p.detail ? `${p.libelle} : ${p.detail}` : p.libelle;
+      return li;
+    }),
+  );
+}
+
+function reglerBoutonsAnalyse(actif) {
+  for (const b of boutonsAnalyse) b.disabled = !actif;
+}
+
+const pause = (ms) => new Promise((resolve) => window.setTimeout(resolve, ms));
+
+/** Lance une analyse, suit ses phases réelles, puis dessine (ou compare) la carte. */
+async function analyser() {
+  reglerBoutonsAnalyse(false);
+  erreurAnalyse.hidden = true;
+  document.querySelector('#vide-titre').textContent = carteActuelle === null ? 'Analyse du réseau…' : 'Nouvelle analyse…';
+  document.querySelector('#vide-texte').hidden = true;
+  carteVide.hidden = false;
+  try {
+    const depart = await fetch('/analyse', POST);
+    if (!depart.ok && depart.status !== 409) throw new Error(`Analyse : ${depart.status}`);
+    let etat;
+    do {
+      await pause(350);
+      const reponse = await fetch('/analyse/etat', { cache: 'no-store' });
+      if (!reponse.ok) throw new Error(`Avancement : ${reponse.status}`);
+      etat = await reponse.json();
+      afficherPhases(etat.phases);
+    } while (etat.en_cours);
+    if (etat.erreur) throw new Error(etat.erreur);
+    // Les phases terminées restent lisibles un instant avant le dessin (une analyse rapide passerait inaperçue).
+    if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches) await pause(1500);
+    carteVide.hidden = true;
+    pret = true;
+    await charger(); // la première fois : animation de construction ; ensuite : comparaison par id
+  } catch (erreur) {
+    const clair = erreur instanceof Error && !/^(Analyse|Avancement) : \d+$/.test(erreur.message);
+    erreurAnalyse.textContent = clair ? erreur.message : "L'analyse n'a pas pu se lancer.";
+    erreurAnalyse.hidden = false;
+    document.querySelector('#vide-titre').textContent = carteActuelle === null ? 'Aucun réseau analysé' : 'Analyse échouée';
+  } finally {
+    reglerBoutonsAnalyse(true);
+    if (carteActuelle !== null) document.querySelector('#analyser').textContent = 'Réanalyser';
+  }
+}
+for (const b of boutonsAnalyse) b.addEventListener('click', () => void analyser());
+
+/** Au démarrage : en mode « analyse manuelle », la carte reste vide tant qu'aucune analyse n'a abouti. */
+async function preparerAnalyse() {
+  try {
+    const mode = await (await fetch('/mode', { cache: 'no-store' })).json();
+    modeDemo = mode.demo === true;
+    if (mode.analyse_manuelle !== true) return;
+    boutonsAnalyse[0].hidden = false;
+    const etat = await (await fetch('/analyse/etat', { cache: 'no-store' })).json();
+    if (etat.terminee) {
+      boutonsAnalyse[0].textContent = 'Réanalyser';
+      return;
+    }
+    pret = false; // pas d'analyse faite : on ne demande pas /carte (elle répondrait 503)
+    carteVide.hidden = false;
+    horodatage.textContent = 'Aucun réseau analysé';
+    voyant('attente', 'Aucune analyse');
+  } catch {
+    // pas de /mode : l'application se comporte comme avant
   }
 }
 
@@ -561,7 +699,7 @@ async function brancherDemo() {
     const reponse = await fetch('/mode', { cache: 'no-store' });
     if (!reponse.ok || (await reponse.json()).demo !== true) return;
     const { fabriqueDemo } = await import('./demo3d.js');
-    monde3d.etendre(fabriqueDemo);
+    extensionDemo = monde3d.etendre(fabriqueDemo);
     document.querySelector('#badge-demo').hidden = false;
   } catch {
     // pas de /mode ou démo indisponible : rien n'est ajouté
@@ -569,5 +707,5 @@ async function brancherDemo() {
 }
 void brancherDemo();
 
-void charger();
+void preparerAnalyse().then(() => charger());
 window.setInterval(() => void charger(), INTERVALLE_MS);

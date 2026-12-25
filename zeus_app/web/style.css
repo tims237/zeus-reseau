@@ -264,3 +264,30 @@ body.localisation #panneau { visibility: hidden; }
   position: absolute; z-index: 7; right: 72px; bottom: 16px; margin: 0; padding: 6px 12px; border-radius: 999px;
   background: var(--warn); color: #1B232C; font-size: .78rem; font-weight: 700; box-shadow: var(--ombre);
 }
+
+/* Analyse du réseau : carte vide, avancement des phases, bouton d'envoi d'un informaticien. */
+#vide {
+  position: absolute; z-index: 5; top: 50%; left: 50%; transform: translate(-50%, -50%); width: min(460px, 90%);
+  padding: 28px; text-align: center; border: 1px solid var(--line); border-radius: 16px;
+  background: var(--verre); box-shadow: var(--ombre); backdrop-filter: blur(14px);
+}
+#vide[hidden] { display: none; }
+#vide h2 { margin: 0 0 8px; font-size: 1.3rem; }
+#vide p { margin: 6px 0 14px; font-size: .95rem; }
+#phases { margin: 0 0 14px; padding: 0; list-style: none; text-align: left; font-size: .9rem; }
+#phases:empty { display: none; }
+#phases li { padding: 4px 0; opacity: .55; }
+#phases li[data-etat="fait"] { opacity: 1; }
+#phases li[data-etat="en_cours"] { opacity: 1; font-weight: 600; }
+#phases li::before { display: inline-block; width: 1.4em; content: "○"; }
+#phases li[data-etat="en_cours"]::before { content: "…"; }
+#phases li[data-etat="fait"]::before { content: "✓"; color: var(--ok, #1a9d55); }
+#vide-erreur { color: var(--down, #d33); font-weight: 600; }
+#analyser-grand, #analyser, #informaticien {
+  padding: 12px 24px; border: 0; border-radius: 999px; background: var(--brand); color: #fff; cursor: pointer;
+  font-weight: 600; font-size: 1rem;
+}
+#analyser { padding: 8px 16px; font-size: .9rem; }
+#analyser-grand:disabled, #analyser:disabled, #informaticien:disabled { opacity: .5; cursor: wait; }
+#informaticien { margin-top: 12px; }
+#message-intervention { min-height: 1.2em; }

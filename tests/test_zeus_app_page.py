@@ -312,3 +312,20 @@ def test_la_demo_est_vide_avant_l_analyse_puis_construite_par_le_vrai_pipeline()
     assert details["liens"] == "9 câble(s) trouvé(s)"
     assert details["correlation"] == "3 incident(s) ouvert(s)"
     assert details["carte"] == "3 site(s), 9 câble(s)"
+
+
+def test_la_page_propose_analyser_et_envoyer_un_informaticien() -> None:
+    web = DOSSIER_WEB
+    html = (web / "index.html").read_text(encoding="utf-8")
+    carte = (web / "carte.js").read_text(encoding="utf-8")
+    for identifiant in ("vide", "analyser", "analyser-grand", "phases", "informaticien"):
+        assert f'id="{identifiant}"' in html
+    assert "Aucun réseau analysé" in html
+    # Les POST envoient l'en-tête exigé par l'API ; le libellé honnête est affiché tel quel.
+    assert "X-Zeus-Action" in carte
+    assert "L'envoi de notifications arrivera en phase 3." in carte
+    # Avant la première analyse, la page ne demande pas /carte (elle répondrait 503).
+    assert "pret = false" in carte
+    # La camionnette d'intervention n'existe que dans le décor de démonstration.
+    assert "envoyerCamionnette" in (web / "demo3d.js").read_text(encoding="utf-8")
+    assert "envoyerCamionnette" not in (web / "monde3d.js").read_text(encoding="utf-8")

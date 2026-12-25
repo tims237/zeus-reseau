@@ -8,7 +8,7 @@ const VITESSE_VAN = 0.08;
 const HAUTEUR = 0.05; // au-dessus de la route
 
 /** Fabrique le décor ; reçoit ce que monde3d.etendre() donne (THREE, scene, liens(), ...). */
-export function fabriqueDemo({ THREE, scene, hauteurSol, liens, demander, sansAnimation }) {
+export function fabriqueDemo({ THREE, scene, hauteurSol, liens, sites, demander, sansAnimation }) {
   const groupe = new THREE.Group();
   scene.add(groupe);
   const geoPoint = new THREE.SphereGeometry(0.11, 12, 8);
@@ -19,9 +19,21 @@ export function fabriqueDemo({ THREE, scene, hauteurSol, liens, demander, sansAn
   const matCabine = new THREE.MeshBasicMaterial({ color: '#D9A300' });
   let signature = '';
   let mobiles = []; // { objet, lien, t, vitesse, sens }
+  let envoi = null; // la camionnette partie pour une intervention : { objet, de, vers, t, finiA }
+
+  function fabriquerCamionnette() {
+    const van = new THREE.Group();
+    const caisse = new THREE.Mesh(geoCaisse, matCaisse);
+    caisse.position.y = 0.17;
+    const cabine = new THREE.Mesh(geoCabine, matCabine);
+    cabine.position.set(0.45, 0.14, 0);
+    van.add(caisse, cabine);
+    return van;
+  }
 
   function reconstruire(courants) {
     groupe.clear();
+    if (envoi) groupe.add(envoi.objet); // clear() a aussi retiré la camionnette d'intervention
     mobiles = [];
     courants.forEach((lien, i) => {
       if (lien.coupe) return; // rien ne circule sur un câble coupé
@@ -51,6 +63,18 @@ export function fabriqueDemo({ THREE, scene, hauteurSol, liens, demander, sansAn
   }
 
   return {
+    /** Intervention demandée : une camionnette quitte le premier site et roule jusqu'au site demandé. */
+    envoyerCamionnette(nomSite) {
+      const tous = sites();
+      const vers = tous.find((s) => s.nom === nomSite);
+      if (!vers) return;
+      const de = tous.find((s) => s.nom !== nomSite) ?? vers;
+      if (envoi) groupe.remove(envoi.objet);
+      const objet = fabriquerCamionnette();
+      groupe.add(objet);
+      envoi = { objet, de, vers, t: sansAnimation() ? 1 : 0, arrivee: null };
+      demander();
+    },
     animer(_maintenant, dt) {
       const courants = liens();
       const sig = courants.map((l) => `${l.a.x},${l.a.z},${l.b.x},${l.b.z},${l.wan},${l.coupe}`).join('|');
@@ -58,10 +82,21 @@ export function fabriqueDemo({ THREE, scene, hauteurSol, liens, demander, sansAn
         signature = sig;
         reconstruire(courants);
       }
+      if (envoi) {
+        envoi.t = Math.min(1, envoi.t + 0.12 * dt);
+        const { de, vers } = envoi;
+        envoi.objet.position.set(
+          de.x + (vers.x - de.x) * envoi.t,
+          hauteurSol + HAUTEUR,
+          de.z + (vers.z - de.z) * envoi.t,
+        );
+        envoi.objet.rotation.y = Math.atan2(-(vers.z - de.z), vers.x - de.x);
+      }
       if (sansAnimation()) {
-        groupe.visible = false; // mouvement réduit : pas de décor qui bouge
+        for (const m of mobiles) m.objet.visible = false; // mouvement réduit : le décor ne bouge pas
         return false;
       }
+      for (const m of mobiles) m.objet.visible = true;
       groupe.visible = true;
       for (const m of mobiles) {
         m.t += m.vitesse * dt;
@@ -71,7 +106,7 @@ export function fabriqueDemo({ THREE, scene, hauteurSol, liens, demander, sansAn
         }
         placer(m);
       }
-      return mobiles.length > 0; // la boucle continue tant que quelque chose bouge
+      return mobiles.length > 0 || (envoi !== null && envoi.t < 1); // la boucle continue tant que quelque chose bouge
     },
     detruire() {
       scene.remove(groupe);

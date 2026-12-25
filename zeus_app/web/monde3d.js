@@ -1383,11 +1383,13 @@ export function creerMonde3d({ conteneur, couche, zone, rappels }) {
         scene,
         hauteurSol: HAUT_PARCELLE,
         liens: () => [...liens.values()].map(({ a, b, wan, coupe }) => ({ a, b, wan, coupe })),
+        sites: () => [...sites].map(([nom, s]) => ({ nom, x: s.centre.x, z: s.centre.z })),
         demander,
         sansAnimation,
       });
       extensions.push(ext);
       demander();
+      return ext;
     },
     /** Relit les couleurs du thème (après un changement manuel clair/sombre). */
     rafraichirPalette: () => appliquerPalette(),
