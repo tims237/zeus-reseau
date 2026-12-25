@@ -149,3 +149,13 @@ def test_un_voisin_revendique_ne_chasse_pas_un_cable_que_la_photo_voit_encore() 
     )
     m.recevoir(photo(1, [DC_LIL, LIL_SW, usurpe]))
     assert any(c == frozenset({("rt-dc", E11), ("rt-lil", E11)}) for c in m.liens_connus)
+
+
+def test_une_correction_d_emplacement_ne_fait_pas_oublier_le_cable_coupe() -> None:
+    from zeus_app.api import reappliquer_corrections
+
+    m = memoire_avec_reseau_sain()
+    m.recevoir(photo(1, [LIL_SW], ports_up=False))
+    reappliquer_corrections(m)  # ce que font les routes de correction
+    assert m.derniere is not None
+    assert {lien.etat for lien in m.derniere.liens} == {"ok", "coupe"}

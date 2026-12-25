@@ -213,7 +213,8 @@ def reappliquer_corrections(memoire: Memoire) -> None:
     """Après une correction : refait la photo courante à partir de la photo brute."""
     base = memoire.brute or memoire.derniere
     if base is not None:
-        memoire.derniere = memoire.corrections.appliquer(base)
+        corrigee = memoire.corrections.appliquer(base)
+        memoire.derniere, _ = memoire._garder_les_cables(corrigee)  # sans perdre les câbles coupés
 
 
 def est_resolu(incident: Incident, photo: EtatReseau) -> bool:
