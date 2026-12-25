@@ -62,11 +62,15 @@ class SondeSNMP:
         port: int = 161,
         adresses: dict[str, str] | None = None,
         delai_s: float = 1.0,
+        reprises: int = 2,
     ) -> None:
         self.communaute = communaute
         self.port = port
         self.adresses = adresses or {}
         self.delai_s = delai_s
+        # Nouveaux essais d'une requête restée sans réponse (un équipement qui démarre répond
+        # parfois tard). Plafonné : une adresse vraiment absente coûte (reprises + 1) délais.
+        self.reprises = reprises
 
     # --- Pour B1 Découverte (les méthodes reçoivent une IP) ---------------------
 
@@ -141,7 +145,7 @@ class SondeSNMP:
         moteur = SnmpEngine()
         try:
             cible = await UdpTransportTarget.create(
-                (ip, self.port), timeout=self.delai_s, retries=0
+                (ip, self.port), timeout=self.delai_s, retries=self.reprises
             )
             erreur, statut, _, resultats = await get_cmd(
                 moteur,
@@ -190,7 +194,7 @@ class SondeSNMP:
         moteur = SnmpEngine()
         try:
             cible = await UdpTransportTarget.create(
-                (ip, self.port), timeout=self.delai_s, retries=0
+                (ip, self.port), timeout=self.delai_s, retries=self.reprises
             )
             table: dict[str, str] = {}
             async for erreur, statut, _, resultats in walk_cmd(

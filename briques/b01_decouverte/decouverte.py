@@ -9,6 +9,7 @@ La découverte ne parle jamais directement au réseau : elle passe par une « so
 Le code de decouvrir() ne change pas : c'est l'injection de dépendance.
 """
 
+from concurrent.futures import ThreadPoolExecutor
 from ipaddress import IPv4Address, ip_network
 from typing import Protocol
 
@@ -72,34 +73,42 @@ def deviner_type(sys_descr: str) -> TypeEquipement:
     return TypeEquipement.INCONNU  # aucun mot-clé trouvé
 
 
+PARALLELISME = 8  # adresses interrogées en même temps : l'attente d'une adresse muette est partagée
+
+
 def decouvrir(plage: str, sonde: Sonde) -> list[Equipement]:
-    """Interroge chaque adresse de la plage et renvoie les équipements trouvés."""
-    trouves: list[Equipement] = []
-    for ip in adresses_de_la_plage(plage):
-        # 1. Personne ne répond à cette adresse : on passe à la suivante
-        if not sonde.ping(ip):
-            continue
+    """Interroge chaque adresse de la plage (8 à la fois) et renvoie les équipements trouvés.
 
-        # 2. Ça répond au ping : on demande qui c'est
-        info = sonde.lire_sysinfo(ip)
-        if info is None:
-            # Répond au ping mais pas au SNMP (une imprimante, un PC…) :
-            # on le garde quand même, avec son IP comme nom.
-            trouves.append(Equipement(id=ip, ip=IPv4Address(ip)))
-            continue
+    L'ordre du résultat est celui des adresses de la plage, comme si on les avait
+    interrogées une à une : seule l'attente se fait en parallèle.
+    """
+    adresses = adresses_de_la_plage(plage)
+    with ThreadPoolExecutor(max_workers=PARALLELISME) as groupe:
+        resultats = list(groupe.map(lambda ip: _interroger(ip, sonde), adresses))
+    return [e for e in resultats if e is not None]
 
-        # 3. SNMP a répondu : on remplit la fiche
-        descr = info.get("sysDescr", "")
-        trouves.append(
-            Equipement(
-                id=info.get("sysName", ip),  # le nom, ou l'IP si le nom manque
-                ip=IPv4Address(ip),
-                type=deviner_type(descr),
-                modele=descr or None,
-                # Le texte brut : B1 ne sait pas le décoder (c'est le travail de B13),
-                # mais il le garde, pour ne pas avoir à le redemander au réseau.
-                sys_location=info.get("sysLocation") or None,
-            )
-        )
 
-    return trouves
+def _interroger(ip: str, sonde: Sonde) -> Equipement | None:
+    """Interroge UNE adresse : l'équipement trouvé, ou None si personne ne répond."""
+    # 1. Personne ne répond à cette adresse
+    if not sonde.ping(ip):
+        return None
+
+    # 2. Ça répond au ping : on demande qui c'est
+    info = sonde.lire_sysinfo(ip)
+    if info is None:
+        # Répond au ping mais pas au SNMP (une imprimante, un PC…) :
+        # on le garde quand même, avec son IP comme nom.
+        return Equipement(id=ip, ip=IPv4Address(ip))
+
+    # 3. SNMP a répondu : on remplit la fiche
+    descr = info.get("sysDescr", "")
+    return Equipement(
+        id=info.get("sysName", ip),  # le nom, ou l'IP si le nom manque
+        ip=IPv4Address(ip),
+        type=deviner_type(descr),
+        modele=descr or None,
+        # Le texte brut : B1 ne sait pas le décoder (c'est le travail de B13),
+        # mais il le garde, pour ne pas avoir à le redemander au réseau.
+        sys_location=info.get("sysLocation") or None,
+    )
