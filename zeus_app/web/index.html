@@ -85,6 +85,28 @@
   <aside id="panneau" role="dialog" aria-label="Fiche équipement" hidden>
     <button id="fermer-panneau" type="button">Fermer</button>
     <div id="contenu-fiche"></div>
+    <section id="bloc-emplacement" aria-labelledby="titre-emplacement" hidden>
+      <h3 id="titre-emplacement">Emplacement</h3>
+      <p id="origine-emplacement"></p>
+      <button id="corriger-emplacement" type="button">Corriger l'emplacement</button>
+      <form id="form-emplacement" hidden novalidate>
+        <label>Site <input id="champ-site" name="site" maxlength="40" list="sites-connus" required></label>
+        <datalist id="sites-connus"></datalist>
+        <label>Bâtiment <input name="batiment" maxlength="40"></label>
+        <label>Étage <input name="etage" type="number" min="0" max="200" step="1"></label>
+        <label>Salle <input name="salle" maxlength="40"></label>
+        <label>Baie <input name="baie" maxlength="40"></label>
+        <label>Position U <input name="position_u" type="number" min="1" max="60" step="1"></label>
+        <p id="msg-emplacement" role="alert"></p>
+        <div class="actions-emplacement">
+          <button id="enregistrer-emplacement" type="submit">Enregistrer</button>
+          <button id="creer-site-emplacement" type="button" hidden>Créer ce site et enregistrer</button>
+          <button id="annuler-emplacement" type="button">Annuler</button>
+          <button id="revenir-auto" type="button" hidden>Revenir à l'automatique</button>
+        </div>
+        <p id="note-persistance"></p>
+      </form>
+    </section>
     <button id="localiser" type="button" disabled>Localiser</button>
     <button id="informaticien" type="button" hidden>Envoyer un informaticien</button>
     <p id="message-intervention" role="status"></p>

@@ -329,3 +329,18 @@ def test_la_page_propose_analyser_et_envoyer_un_informaticien() -> None:
     # La camionnette d'intervention n'existe que dans le décor de démonstration.
     assert "envoyerCamionnette" in (web / "demo3d.js").read_text(encoding="utf-8")
     assert "envoyerCamionnette" not in (web / "monde3d.js").read_text(encoding="utf-8")
+
+
+def test_la_fiche_propose_de_corriger_l_emplacement() -> None:
+    html = (DOSSIER_WEB / "index.html").read_text(encoding="utf-8")
+    carte = (DOSSIER_WEB / "carte.js").read_text(encoding="utf-8")
+    for identifiant in (
+        "bloc-emplacement",
+        "corriger-emplacement",
+        "form-emplacement",
+        "revenir-auto",
+    ):
+        assert f'id="{identifiant}"' in html
+    assert "X-Zeus-Action" in carte  # les PUT et DELETE envoient l'en-tête exigé
+    assert "Corrections perdues au redémarrage" in carte  # la page dit la vérité sur la persistance
+    assert "pastille-corrige" in carte  # et non « pastille », déjà prise par la carte 3D

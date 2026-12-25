@@ -291,3 +291,26 @@ body.localisation #panneau { visibility: hidden; }
 #analyser-grand:disabled, #analyser:disabled, #informaticien:disabled { opacity: .5; cursor: wait; }
 #informaticien { margin-top: 12px; }
 #message-intervention { min-height: 1.2em; }
+
+/* Correction manuelle de l'emplacement (fiche). */
+#bloc-emplacement { margin: 14px 0; padding-top: 10px; border-top: 1px solid var(--line); }
+#bloc-emplacement h3 { margin: 0 0 6px; font-size: 1rem; }
+#bloc-emplacement[hidden], #form-emplacement[hidden] { display: none; }
+.pastille-corrige {
+  display: inline-block; margin-left: 6px; padding: 1px 9px; border-radius: 999px; background: var(--warn);
+  color: #17212B; font-size: .75rem; font-weight: 700;
+}
+#form-emplacement { display: grid; gap: 8px; margin-top: 10px; }
+#form-emplacement label { display: grid; gap: 3px; font-size: .85rem; font-weight: 600; }
+#form-emplacement input {
+  padding: 7px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--plot);
+  color: var(--ink); font: inherit; font-weight: 400;
+}
+.actions-emplacement { display: flex; flex-wrap: wrap; gap: 8px; }
+#bloc-emplacement button {
+  padding: 7px 14px; border: 1px solid var(--line); border-radius: 999px; background: var(--plot);
+  color: var(--ink); cursor: pointer; font: inherit; font-size: .85rem;
+}
+#enregistrer-emplacement, #creer-site-emplacement { background: var(--brand); border-color: var(--brand); color: #fff; }
+#msg-emplacement { min-height: 1.2em; color: var(--down); font-weight: 600; }
+#note-persistance { font-size: .8rem; color: var(--ink-2); }

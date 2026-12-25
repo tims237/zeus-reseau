@@ -27,6 +27,8 @@ const boutonFermer = document.querySelector('#fermer-panneau');
 const boutonPasser = document.querySelector('#passer-animation');
 const boutonLocaliser = document.querySelector('#localiser');
 const messageLocalisation = document.querySelector('#message-localisation');
+const blocEmplacement = document.querySelector('#bloc-emplacement');
+const formEmplacement = document.querySelector('#form-emplacement');
 const boutonInformaticien = document.querySelector('#informaticien');
 const messageIntervention = document.querySelector('#message-intervention');
 const POST = { method: 'POST', headers: { 'X-Zeus-Action': '1' } }; // exigé par l'API sur toute modification
@@ -299,6 +301,8 @@ function afficherFiche(id, fiche, message) {
   messageLocalisation.textContent = '';
   boutonInformaticien.hidden = true;
   messageIntervention.textContent = '';
+  blocEmplacement.hidden = true; // réaffiché quand l'origine de l'emplacement est connue
+  formEmplacement.hidden = true;
   const donnees = donneesEq.get(id);
   const emplacement = fiche?.emplacement ?? null;
   contenuFiche.replaceChildren();
@@ -341,6 +345,7 @@ async function ouvrirFiche(id) {
     if (jeton === jetonFiche) {
       afficherFiche(id, fiche, null);
       void majIntervention(id, jeton);
+      void majEmplacement(id, jeton);
     }
   } catch {
     if (jeton === jetonFiche) afficherFiche(id, null, 'Fiche indisponible pour le moment.');
@@ -422,6 +427,157 @@ async function charger() {
     enCours = false;
   }
 }
+
+// ---------- Corriger l'emplacement ----------
+
+const origineEmplacement = document.querySelector('#origine-emplacement');
+const boutonCorriger = document.querySelector('#corriger-emplacement');
+const msgEmplacement = document.querySelector('#msg-emplacement');
+const boutonCreerSite = document.querySelector('#creer-site-emplacement');
+const boutonRevenirAuto = document.querySelector('#revenir-auto');
+let detailEmplacement = null;
+const urlEmplacement = (id) => `/equipements/${encodeURIComponent(id)}/emplacement`;
+
+/** Lit l'emplacement et son origine ; affiche « automatique » ou « corrigé » (pastille). */
+async function majEmplacement(id, jeton) {
+  try {
+    const reponse = await fetch(urlEmplacement(id), { cache: 'no-store' });
+    if (!reponse.ok || jeton !== jetonFiche) return;
+    detailEmplacement = await reponse.json();
+    blocEmplacement.hidden = false;
+    boutonCorriger.hidden = false;
+    origineEmplacement.replaceChildren(
+      document.createTextNode(
+        detailEmplacement.corrige ? 'Origine : corrigé à la main' : 'Origine : lecture automatique',
+      ),
+    );
+    if (detailEmplacement.corrige) {
+      const pastille = document.createElement('span');
+      pastille.className = 'pastille-corrige';
+      pastille.textContent = 'corrigé';
+      origineEmplacement.append(pastille);
+    }
+  } catch {
+    // sans cette information, la fiche reste lisible : seule la correction manque
+  }
+}
+
+function ouvrirFormulaire() {
+  const e = detailEmplacement?.emplacement ?? {};
+  for (const champ of ['site', 'batiment', 'etage', 'salle', 'baie', 'position_u']) {
+    formEmplacement.elements[champ].value = e[champ] ?? '';
+  }
+  document.querySelector('#sites-connus').replaceChildren(
+    ...(detailEmplacement?.sites_connus ?? []).map((nom) => {
+      const option = document.createElement('option');
+      option.value = nom;
+      return option;
+    }),
+  );
+  document.querySelector('#note-persistance').textContent = detailEmplacement?.persistant
+    ? 'Les corrections sont gardées dans un fichier.'
+    : 'Corrections perdues au redémarrage (aucun fichier configuré).';
+  msgEmplacement.textContent = '';
+  boutonCreerSite.hidden = true;
+  boutonRevenirAuto.hidden = !detailEmplacement?.corrige;
+  formEmplacement.hidden = false;
+  boutonCorriger.hidden = true;
+  formEmplacement.elements.site.focus();
+}
+
+function fermerFormulaire() {
+  formEmplacement.hidden = true;
+  boutonCorriger.hidden = false;
+  boutonCorriger.focus();
+}
+
+/** Lit le formulaire : un champ vide devient null, un nombre devient un entier. */
+function lireFormulaire(creerSite) {
+  const texte = (nom) => formEmplacement.elements[nom].value.trim() || null;
+  const nombre = (nom) => {
+    const v = formEmplacement.elements[nom].value.trim();
+    return v === '' ? null : Number(v);
+  };
+  return {
+    site: texte('site') ?? '',
+    batiment: texte('batiment'),
+    etage: nombre('etage'),
+    salle: texte('salle'),
+    baie: texte('baie'),
+    position_u: nombre('position_u'),
+    creer_site: creerSite,
+  };
+}
+
+/** Après une écriture : la carte est relue (comparaison par id, sans rejouer l'animation), puis la fiche. */
+async function apresEcriture(id) {
+  await charger();
+  const jeton = ++jetonFiche;
+  try {
+    const reponse = await fetch(`/equipements/${encodeURIComponent(id)}`, { cache: 'no-store' });
+    if (reponse.ok && jeton === jetonFiche && idFicheOuverte === id) {
+      afficherFiche(id, await reponse.json(), null);
+      void majIntervention(id, jeton);
+      void majEmplacement(id, jeton);
+    }
+  } catch {
+    // la fiche se rafraîchira à la prochaine ouverture
+  }
+}
+
+async function enregistrerEmplacement(creerSite) {
+  const id = idFicheOuverte;
+  if (id === null) return;
+  msgEmplacement.textContent = '';
+  const corps = lireFormulaire(creerSite);
+  if (!corps.site) {
+    msgEmplacement.textContent = 'Le site est obligatoire.';
+    return;
+  }
+  try {
+    const reponse = await fetch(urlEmplacement(id), {
+      method: 'PUT',
+      headers: { 'X-Zeus-Action': '1', 'Content-Type': 'application/json' },
+      body: JSON.stringify(corps),
+    });
+    if (reponse.status === 409) {
+      msgEmplacement.textContent = `Le site « ${corps.site} » n'existe pas encore. Le créer ?`;
+      boutonCreerSite.hidden = false;
+      return;
+    }
+    if (reponse.status === 422) {
+      msgEmplacement.textContent = 'Valeurs refusées : étage de 0 à 200, U de 1 à 60, textes de 40 caractères.';
+      return;
+    }
+    if (!reponse.ok) throw new Error(`Emplacement : ${reponse.status}`);
+    fermerFormulaire();
+    await apresEcriture(id);
+  } catch {
+    msgEmplacement.textContent = "La correction n'a pas pu être enregistrée.";
+  }
+}
+
+async function revenirAutomatique() {
+  const id = idFicheOuverte;
+  if (id === null) return;
+  try {
+    const reponse = await fetch(urlEmplacement(id), { method: 'DELETE', headers: { 'X-Zeus-Action': '1' } });
+    if (!reponse.ok) throw new Error(`Emplacement : ${reponse.status}`);
+    fermerFormulaire();
+    await apresEcriture(id);
+  } catch {
+    msgEmplacement.textContent = "Le retour à l'automatique a échoué.";
+  }
+}
+
+boutonCorriger.addEventListener('click', ouvrirFormulaire);
+document.querySelector('#annuler-emplacement').addEventListener('click', fermerFormulaire);
+boutonRevenirAuto.addEventListener('click', () => void revenirAutomatique());
+boutonCreerSite.addEventListener('click', () => void enregistrerEmplacement(true));
+formEmplacement.addEventListener('submit', (evenement) => {
+  evenement.preventDefault();
+  void enregistrerEmplacement(false);
+});
 
 // ---------- Envoyer un informaticien ----------
 
