@@ -138,24 +138,26 @@ class Memoire:
             if lien.equipement_a == lien.equipement_b:
                 continue  # un câble d'un équipement à lui-même : pas crédible
             cle = _cle_lien(lien)
-            # Un port n'a qu'un voisin : un nouveau voisin remplace l'ancien câble de ce port,
-            # mais jamais un câble que cette même photo voit encore (pas d'éviction à sens unique).
-            for ancienne in [
-                c for c in self.liens_connus if c & bouts and c != cle and c not in vus
-            ]:
-                journal.warning("Un port a changé de voisin : l'ancien câble est oublié")
-                del self.liens_connus[ancienne]
+            # D'abord on vérifie que le nouveau câble sera retenu (plafonds) : on n'oublie un
+            # ancien câble qu'ensuite, et jamais un câble que cette même photo voit encore.
+            anciennes = [c for c in self.liens_connus if c & bouts and c != cle and c not in vus]
             deja = sum(
                 1
                 for c in self.liens_connus
-                if c != cle and {e for e, _ in c} & {lien.equipement_a, lien.equipement_b}
+                if c != cle
+                and c not in anciennes
+                and {e for e, _ in c} & {lien.equipement_a, lien.equipement_b}
             )
-            if cle in self.liens_connus or (
-                len(self.liens_connus) < MAX_LIENS_CONNUS and deja < MAX_LIENS_PAR_EQUIPEMENT
+            if cle not in self.liens_connus and (
+                len(self.liens_connus) - len(anciennes) >= MAX_LIENS_CONNUS
+                or deja >= MAX_LIENS_PAR_EQUIPEMENT
             ):
-                self.liens_connus[cle] = lien
-            else:
                 journal.warning("Trop de câbles mémorisés : un nouveau câble n'est pas retenu")
+                continue
+            for ancienne in anciennes:  # un port n'a qu'un voisin : le nouveau remplace l'ancien
+                journal.warning("Un port a changé de voisin : l'ancien câble est oublié")
+                del self.liens_connus[ancienne]
+            self.liens_connus[cle] = lien
         presents = {e.id for e in photo.equipements} | {r.equipement_id for r in photo.releves}
         repondent = {r.equipement_id for r in photo.releves if r.repond}
         coupes = [
