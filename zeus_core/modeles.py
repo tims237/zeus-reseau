@@ -95,6 +95,9 @@ class Lien(BaseModel):
     interface_a: str  # … et son port
     equipement_b: str  # l'autre bout du câble
     interface_b: str
+    # « coupe » : le câble était vu avant et ne l'est plus. On le garde sur la carte (en
+    # rouge pointillé) au lieu de le faire disparaître : une coupure doit se VOIR.
+    etat: Literal["ok", "coupe"] = "ok"
 
 
 class Incident(BaseModel):
@@ -119,6 +122,9 @@ class Incident(BaseModel):
     ) = None  # None : incident créé à la main, sans passer par la corrélation
     titre: str = ""  # la phrase lue par l'admin, par exemple « Câble coupé entre … »
     equipements_touches: list[str] = Field(default_factory=list)  # la cause d'abord
+    # Ce que l'incident explique : par exemple les deux ports tombés d'un câble coupé.
+    # Ils sont notés ici, pas ouverts comme incidents à part : une panne, un incident.
+    symptomes: list[str] = Field(default_factory=list)
 
     @property
     def est_ouvert(self) -> bool:

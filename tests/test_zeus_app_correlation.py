@@ -71,7 +71,7 @@ def test_deux_bouts_du_meme_cable_donnent_un_seul_incident() -> None:
     cable = incidents[0]
     assert cable.categorie == "cable"
     assert cable.gravite == "down"
-    assert cable.titre == "Câble coupé entre rt-dc/ethernet-1/1 et rt-lil/ethernet-1/1"
+    assert cable.titre == "Câble coupé : rt-dc ethernet-1/1 ↔ rt-lil ethernet-1/1"
     assert cable.equipements_touches == ["rt-dc", "rt-lil"]
 
 
@@ -225,3 +225,39 @@ def test_plusieurs_pannes_en_meme_temps() -> None:
         RACINE,
     )
     assert [i.categorie for i in incidents] == ["cable", "lenteur"]
+
+
+def test_b4_un_lien_coupe_donne_un_incident_cable_et_absorbe_les_ports() -> None:
+
+    h = datetime(2026, 12, 25, 10, 0)
+    coupe = Lien(
+        equipement_a="rt-lil",
+        interface_a="e1-1",
+        equipement_b="rt-dc",
+        interface_b="e1-1",
+        etat="coupe",
+    )
+    evenements = [
+        Evenement(equipement_id=n, interface="e1-1", nature="port_down", horodatage=h)
+        for n in ("rt-dc", "rt-lil")
+    ]
+    incidents = correler(evenements, [coupe], "rt-dc", h)
+    assert [i.categorie for i in incidents] == ["cable"]  # pas deux incidents de port
+    assert incidents[0].symptomes == [
+        "Port e1-1 de rt-dc tombé",
+        "Port e1-1 de rt-lil tombé",
+    ]
+
+
+def test_b4_un_lien_coupe_sans_evenement_est_date_par_l_heure_de_la_photo() -> None:
+
+    h = datetime(2026, 12, 25, 10, 5)
+    coupe = Lien(
+        equipement_a="rt-dc",
+        interface_a="e1-1",
+        equipement_b="rt-lil",
+        interface_b="e1-1",
+        etat="coupe",
+    )
+    (incident,) = correler([], [coupe], "rt-dc", h)
+    assert incident.ouvert_le == h and incident.symptomes == []

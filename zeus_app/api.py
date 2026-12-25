@@ -61,6 +61,9 @@ class Memoire:
         self.corrections = corrections or Corrections()  # sans fichier : mémoire seulement
         self.brute: EtatReseau | None = None  # la dernière photo AVANT les corrections
         self.derniere: EtatReseau | None = None  # None tant qu'aucune photo n'a réussi
+        # Tous les câbles déjà vus par LLDP (clé : les deux bouts, sans ordre). Un câble de
+        # cette liste que LLDP ne voit plus est « coupé » : il reste sur la carte, en rouge.
+        self.liens_connus: dict[frozenset[tuple[str, str]], Lien] = {}
         # Le registre : identifiant de l'incident -> incident. Un dictionnaire, pour
         # retrouver tout de suite si une panne est déjà notée.
         self.incidents: dict[str, Incident] = {}
@@ -74,23 +77,28 @@ class Memoire:
         """Range une nouvelle photo, et met à jour le registre des incidents."""
         self.brute = nouvelle
         nouvelle = self.corrections.appliquer(nouvelle)  # les corrections à la main passent devant
+        nouvelle, liens_a_correler = self._garder_les_cables(nouvelle)
         if self.derniere is None:
             # Première photo : rien à comparer, on ne retient que les indices solides (voir B3).
             evenements = etat_initial(nouvelle.releves, nouvelle.liens) + verifier_seuils(
                 nouvelle.releves, SEUIL_CPU, SEUIL_LATENCE_MS
             )
-            for incident in correler(evenements, nouvelle.liens, self.racine):
-                self.incidents.setdefault(incident.id, incident)
+            for incident in correler(
+                evenements, liens_a_correler, self.racine, nouvelle.horodatage
+            ):
+                self._ouvrir(incident)
         else:
             # Les événements : ce qui a changé depuis la photo précédente, et ce qui
             # dépasse un seuil sur la nouvelle.
             evenements = comparer(self.derniere.releves, nouvelle.releves) + verifier_seuils(
                 nouvelle.releves, SEUIL_CPU, SEUIL_LATENCE_MS
             )
-            for incident in correler(evenements, nouvelle.liens, self.racine):
+            for incident in correler(
+                evenements, liens_a_correler, self.racine, nouvelle.horodatage
+            ):
                 # Déjà dans le registre (même id) : on garde l'ancien, et son heure
                 # d'ouverture. Sinon, on l'ajoute.
-                self.incidents.setdefault(incident.id, incident)
+                self._ouvrir(incident)
 
         # Les pannes réparées : on regarde l'ÉTAT de la nouvelle photo, et pas seulement les
         # événements « port_up » ou « joignable », qu'on aurait pu rater (redémarrage…).
@@ -107,6 +115,66 @@ class Memoire:
         # on attendra plusieurs photos de suite, et la vérification avant clôture.
 
         self.derniere = nouvelle
+
+    def _garder_les_cables(self, photo: EtatReseau) -> tuple[EtatReseau, list[Lien]]:
+        """Retient les câbles vus, et marque « coupé » ceux que LLDP ne voit plus.
+
+        Renvoie la photo avec ses câbles coupés (pour la carte) et la liste à donner à la
+        corrélation : les câbles vivants, plus les coupés dont les deux bouts répondent. Si un
+        bout est muet, c'est la panne de l'équipement qui explique, pas un incident de câble.
+        """
+        vus = {_cle_lien(lien) for lien in photo.liens}
+        for lien in photo.liens:
+            self.liens_connus[_cle_lien(lien)] = lien
+        presents = {e.id for e in photo.equipements} | {r.equipement_id for r in photo.releves}
+        repondent = {r.equipement_id for r in photo.releves if r.repond}
+        coupes = [
+            lien.model_copy(update={"etat": "coupe"})
+            for cle, lien in self.liens_connus.items()
+            if cle not in vus
+            and lien.equipement_a in presents  # un bout absent de la photo ne peut pas se dessiner
+            and lien.equipement_b in presents
+        ]
+        a_correler = [
+            *photo.liens,
+            *(c for c in coupes if {c.equipement_a, c.equipement_b} <= repondent),
+        ]
+        return photo.model_copy(update={"liens": [*photo.liens, *coupes]}), a_correler
+
+    def _ouvrir(self, incident: Incident) -> None:
+        """Ajoute l'incident au registre (sans toucher à un incident déjà ouvert).
+
+        Un câble coupé absorbe les incidents de port déjà ouverts à ses deux bouts : ils
+        deviennent ses symptômes, et ne sont plus comptés à part.
+        """
+        if incident.id in self.incidents:
+            return
+        if incident.categorie == "cable" and incident.interface is not None:
+            bouts = [(incident.equipement_id, incident.interface)]
+            for lien in self.liens_connus.values():
+                if f"cable:{_nom(lien)}" == incident.id:  # le câble, avec ses deux bouts
+                    bouts = [
+                        (lien.equipement_a, lien.interface_a),
+                        (lien.equipement_b, lien.interface_b),
+                    ]
+            symptomes = list(incident.symptomes)
+            for equipement, port in bouts:
+                absorbe = self.incidents.pop(f"port:{equipement}/{port}", None)
+                if absorbe is not None and absorbe.titre not in symptomes:
+                    symptomes.append(absorbe.titre)
+            incident = incident.model_copy(update={"symptomes": symptomes})
+        self.incidents[incident.id] = incident
+
+
+def _cle_lien(lien: Lien) -> frozenset[tuple[str, str]]:
+    """Identifie un câble par ses deux bouts, quel que soit le sens dans lequel LLDP le lit."""
+    return frozenset(((lien.equipement_a, lien.interface_a), (lien.equipement_b, lien.interface_b)))
+
+
+def _nom(lien: Lien) -> str:
+    """Le nom d'incident d'un câble : « a/p~b/p », les deux bouts triés comme dans B4."""
+    a, b = sorted([(lien.equipement_a, lien.interface_a), (lien.equipement_b, lien.interface_b)])
+    return f"{a[0]}/{a[1]}~{b[0]}/{b[1]}"
 
 
 def reappliquer_corrections(memoire: Memoire) -> None:
@@ -130,23 +198,20 @@ def est_resolu(incident: Incident, photo: EtatReseau) -> bool:
         return releve.interfaces.get(incident.interface or "") is True
 
     if incident.categorie == "cable":
-        # Les deux bouts doivent être revenus. L'autre bout, on le retrouve dans les câbles.
-        if releve.interfaces.get(incident.interface or "") is not True:
-            return False
+        # Le câble doit être de nouveau vu par LLDP (état « ok », pas « coupé ») et ses deux
+        # bouts revenus. Si la photo ne le montre que coupé, ou pas du tout : on garde ouvert.
         for lien in photo.liens:
-            if (lien.equipement_a, lien.interface_a) == (
-                incident.equipement_id,
-                incident.interface,
-            ):
-                autre = releves.get(lien.equipement_b)
-                return autre is not None and autre.interfaces.get(lien.interface_b) is True
-            if (lien.equipement_b, lien.interface_b) == (
-                incident.equipement_id,
-                incident.interface,
-            ):
-                autre = releves.get(lien.equipement_a)
-                return autre is not None and autre.interfaces.get(lien.interface_a) is True
-        return False  # le câble n'est plus sur la photo : on ne sait pas, on garde ouvert
+            if lien.etat != "ok" or f"cable:{_nom(lien)}" != incident.id:
+                continue
+            a = releves.get(lien.equipement_a)
+            b = releves.get(lien.equipement_b)
+            return (
+                a is not None
+                and b is not None
+                and a.interfaces.get(lien.interface_a) is True
+                and b.interfaces.get(lien.interface_b) is True
+            )
+        return False
 
     if incident.categorie == "lenteur":
         cpu_ok = releve.cpu is None or releve.cpu <= SEUIL_CPU
@@ -261,7 +326,10 @@ def creer_api(
                 )
                 suivi.progression("carte", "debut", None)
                 carte = construire_carte(
-                    nouvelle, memoire.racine, list(memoire.incidents.values()), memoire.positions
+                    memoire.derniere or nouvelle,  # avec les câbles coupés gardés en mémoire
+                    memoire.racine,
+                    list(memoire.incidents.values()),
+                    memoire.positions,
                 )
                 suivi.progression(
                     "carte",

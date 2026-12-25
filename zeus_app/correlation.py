@@ -6,7 +6,8 @@ Sans corrélation, l'admin reçoit une alerte par symptôme et cherche la cause 
 
 correler() applique quatre règles, du plus gros au plus petit :
 1. équipement hors ligne : on cherche la cause, et tout ce qui est coupé derrière elle ;
-2. câble coupé : les deux bouts d'un même câble sont tombés ;
+2. câble coupé : LLDP ne voit plus un câble connu, ou ses deux bouts sont tombés ; les ports
+   tombés de ses extrémités deviennent ses symptômes, pas des incidents à part ;
 3. port seul : un port tombé qui n'entre dans aucune règle au-dessus ;
 4. lenteur : CPU ou latence trop haut (gravité « lent », pas « down »).
 Chaque règle saute ce que les règles précédentes ont déjà expliqué : si rt-lil est mort,
@@ -25,13 +26,24 @@ from briques.b02_topologie import equipements_injoignables
 from zeus_core.modeles import Evenement, Incident, Lien
 
 
-def correler(evenements: list[Evenement], liens: list[Lien], racine: str) -> list[Incident]:
+def correler(
+    evenements: list[Evenement],
+    liens: list[Lien],
+    racine: str,
+    heure: datetime | None = None,
+) -> list[Incident]:
     """Regroupe les événements d'une même panne en un seul incident.
 
     racine : l'équipement d'où part la supervision, en général le routeur du datacenter.
     C'est depuis lui qu'on regarde qui est « derrière » qui.
+    heure : l'heure de la photo, pour dater un câble coupé qu'aucun événement n'a daté
+    (LLDP ne voit plus le câble, mais aucun port n'a changé d'état dans cette photo).
     """
     incidents: list[Incident] = []
+    # Les câbles « coupés » (vus avant, plus vus maintenant) ne relient plus rien : seuls les
+    # câbles vivants servent à savoir ce qui est derrière quoi. Les coupés servent à la règle 2.
+    coupes = [lien for lien in liens if lien.etat == "coupe"]
+    liens = [lien for lien in liens if lien.etat == "ok"]
 
     # --- Règle 1 : équipements hors ligne ---------------------------------------------
     hors_ligne = {e.equipement_id for e in evenements if e.nature == "injoignable"}
@@ -70,26 +82,36 @@ def correler(evenements: list[Evenement], liens: list[Lien], racine: str) -> lis
     }
 
     # --- Règle 2 : câbles coupés ------------------------------------------------------
-    for lien in liens:
+    # Un câble est coupé si LLDP ne le voit plus (lien « coupe »), ou si ses deux bouts sont
+    # tombés alors qu'on le voit encore. Dans les deux cas : UN incident, et les ports tombés
+    # de ses bouts en sont les symptômes (retirés des ports seuls : pas comptés deux fois).
+    for lien in [*liens, *coupes]:
         bout_a = (lien.equipement_a, lien.interface_a)
         bout_b = (lien.equipement_b, lien.interface_b)
-        if bout_a in ports_tombes and bout_b in ports_tombes:
-            # Les deux bouts sont tombés : un seul câble, un seul incident.
-            evenement_a = ports_tombes.pop(bout_a)  # pop : on le retire, il est expliqué
-            evenement_b = ports_tombes.pop(bout_b)
-            a, b = sorted([bout_a, bout_b])  # trié : le même câble a toujours le même id
-            incidents.append(
-                Incident(
-                    id=f"cable:{a[0]}/{a[1]}~{b[0]}/{b[1]}",
-                    equipement_id=a[0],
-                    interface=a[1],
-                    gravite="down",
-                    ouvert_le=min(evenement_a.horodatage, evenement_b.horodatage),
-                    categorie="cable",
-                    titre=f"Câble coupé entre {a[0]}/{a[1]} et {b[0]}/{b[1]}",
-                    equipements_touches=[a[0], b[0]],
-                )
+        coupe = lien.etat == "coupe"
+        if coupe and (lien.equipement_a in couverts or lien.equipement_b in couverts):
+            continue  # un bout est hors ligne : c'est la panne de l'équipement qui l'explique
+        if not coupe and not (bout_a in ports_tombes and bout_b in ports_tombes):
+            continue
+        a, b = sorted([bout_a, bout_b])  # trié : le même câble a toujours le même id
+        evenements_bouts = [ports_tombes.pop(bout, None) for bout in (a, b)]  # expliqués
+        vus = [e for e in evenements_bouts if e is not None]
+        ports_expliques = [f"Port {e.interface} de {e.equipement_id} tombé" for e in vus]
+        incidents.append(
+            Incident(
+                id=f"cable:{a[0]}/{a[1]}~{b[0]}/{b[1]}",
+                equipement_id=a[0],
+                interface=a[1],
+                gravite="down",
+                ouvert_le=min(
+                    (e.horodatage for e in vus), default=heure or _maintenant(evenements)
+                ),
+                categorie="cable",
+                titre=f"Câble coupé : {a[0]} {a[1]} ↔ {b[0]} {b[1]}",
+                equipements_touches=[a[0], b[0]],
+                symptomes=ports_expliques,
             )
+        )
 
     # --- Règle 3 : ports seuls --------------------------------------------------------
     # Ce qui reste : l'autre bout n'est pas tombé, ou on ne connaît pas le câble.
@@ -141,6 +163,11 @@ def _causes(hors_ligne: set[str], liens: list[Lien], racine: str) -> set[str]:
     for autre in hors_ligne:
         consequences |= equipements_injoignables(racine, liens, {autre})
     return hors_ligne - consequences
+
+
+def _maintenant(evenements: list[Evenement]) -> datetime:
+    """L'heure de la photo : celle du dernier événement, ou l'heure actuelle sans événement."""
+    return max((e.horodatage for e in evenements), default=datetime.now())
 
 
 def _autre_bout(equipement: str, port: str, liens: list[Lien]) -> str | None:
