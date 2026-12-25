@@ -25,6 +25,18 @@ class Emplacement(BaseModel):
     position_u: int | None = Field(default=None, ge=1, le=60)  # entre 1 et 60
 
 
+class EmplacementDetaille(BaseModel):
+    """L'emplacement d'un équipement et l'origine de chaque valeur (pour la fiche)."""
+
+    equipement_id: str
+    emplacement: Emplacement | None = None  # la valeur retenue (corrigée si elle existe)
+    automatique: Emplacement | None = None  # ce que la lecture automatique (sysLocation) a donné
+    corrige: bool = False  # vrai si une correction manuelle est appliquée
+    origine: dict[str, Literal["automatique", "corrigé à la main"]] = Field(default_factory=dict)
+    persistant: bool = False  # faux : les corrections seront perdues au redémarrage
+    sites_connus: list[str] = Field(default_factory=list)  # les sites existants, pour la page
+
+
 class Position(BaseModel):
     """Une case sur la grille de la carte ; (0, 0) est le centre."""
 

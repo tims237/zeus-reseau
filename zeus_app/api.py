@@ -23,6 +23,7 @@ from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from datetime import datetime
 from pathlib import Path
+from typing import Literal
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Response
 from fastapi.staticfiles import StaticFiles
@@ -31,8 +32,17 @@ from briques.b03_supervision import comparer, etat_initial, verifier_seuils
 from zeus_app.analyse import EtatAnalyse, SuiviAnalyse
 from zeus_app.carte import PositionsMemorisees, construire_carte
 from zeus_app.collecte import Progression
+from zeus_app.corrections import CHAMPS, CorrectionEmplacement, Corrections
 from zeus_app.correlation import correler
-from zeus_core.modeles import Carte, Equipement, EtatReseau, Incident, Intervention, Lien
+from zeus_core.modeles import (
+    Carte,
+    EmplacementDetaille,
+    Equipement,
+    EtatReseau,
+    Incident,
+    Intervention,
+    Lien,
+)
 
 journal = logging.getLogger("zeus_app.api")
 
@@ -46,8 +56,10 @@ SEUIL_LATENCE_MS = 120
 class Memoire:
     """Garde la dernière photo du réseau, les incidents ouverts, et l'historique."""
 
-    def __init__(self, racine: str) -> None:
+    def __init__(self, racine: str, corrections: Corrections | None = None) -> None:
         self.racine = racine  # l'équipement d'où part la supervision, pour la corrélation
+        self.corrections = corrections or Corrections()  # sans fichier : mémoire seulement
+        self.brute: EtatReseau | None = None  # la dernière photo AVANT les corrections
         self.derniere: EtatReseau | None = None  # None tant qu'aucune photo n'a réussi
         # Le registre : identifiant de l'incident -> incident. Un dictionnaire, pour
         # retrouver tout de suite si une panne est déjà notée.
@@ -60,6 +72,8 @@ class Memoire:
 
     def recevoir(self, nouvelle: EtatReseau) -> None:
         """Range une nouvelle photo, et met à jour le registre des incidents."""
+        self.brute = nouvelle
+        nouvelle = self.corrections.appliquer(nouvelle)  # les corrections à la main passent devant
         if self.derniere is None:
             # Première photo : rien à comparer, on ne retient que les indices solides (voir B3).
             evenements = etat_initial(nouvelle.releves, nouvelle.liens) + verifier_seuils(
@@ -93,6 +107,13 @@ class Memoire:
         # on attendra plusieurs photos de suite, et la vérification avant clôture.
 
         self.derniere = nouvelle
+
+
+def reappliquer_corrections(memoire: Memoire) -> None:
+    """Après une correction : refait la photo courante à partir de la photo brute."""
+    base = memoire.brute or memoire.derniere
+    if base is not None:
+        memoire.derniere = memoire.corrections.appliquer(base)
 
 
 def est_resolu(incident: Incident, photo: EtatReseau) -> bool:
@@ -350,6 +371,71 @@ def creer_api(
                 return equipement
         # Aucun équipement de ce nom dans la photo : 404, « introuvable »
         raise HTTPException(status_code=404, detail=f"Équipement inconnu : {nom}")
+
+    def detail_emplacement(nom: str) -> EmplacementDetaille:
+        actuelle = photo()
+        equipement = next((e for e in actuelle.equipements if e.id == nom), None)
+        if equipement is None:
+            raise HTTPException(status_code=404, detail=f"Équipement inconnu : {nom}")
+        brute = memoire.brute or actuelle
+        auto = next((e.emplacement for e in brute.equipements if e.id == nom), None)
+        corrige = nom in memoire.corrections.valeurs
+        origine: dict[str, Literal["automatique", "corrigé à la main"]] = {
+            champ: "corrigé à la main" if corrige else "automatique" for champ in CHAMPS
+        }
+        return EmplacementDetaille(
+            equipement_id=nom,
+            emplacement=equipement.emplacement,
+            automatique=auto,
+            corrige=corrige,
+            origine=origine,
+            persistant=memoire.corrections.persistantes,
+            sites_connus=sorted(
+                {e.emplacement.site for e in actuelle.equipements if e.emplacement}
+            ),
+        )
+
+    @app.get("/equipements/{nom}/emplacement")
+    def lire_emplacement(nom: str) -> EmplacementDetaille:
+        """L'emplacement d'un équipement, avec l'origine de chaque valeur."""
+        return detail_emplacement(nom)
+
+    @app.put("/equipements/{nom}/emplacement", dependencies=[Depends(exiger_action_locale)])
+    def corriger_emplacement(nom: str, correction: CorrectionEmplacement) -> EmplacementDetaille:
+        """Corrige à la main l'emplacement (prioritaire sur la lecture automatique).
+
+        Un site qui n'existe pas encore est refusé (409), sauf si « creer_site » est vrai :
+        la page le demande après confirmation de l'utilisateur.
+        """
+        actuel = detail_emplacement(nom)  # 404 si l'équipement est inconnu
+        if correction.site not in actuel.sites_connus and not correction.creer_site:
+            raise HTTPException(
+                status_code=409,
+                detail=f"Le site « {correction.site} » n'existe pas encore : confirme sa création.",
+            )
+        try:
+            memoire.corrections.corriger(nom, correction.emplacement())
+        except OSError as erreur:
+            journal.exception("Écriture des corrections impossible")
+            raise HTTPException(
+                status_code=500, detail="Le fichier des corrections n'a pas pu être écrit."
+            ) from erreur
+        reappliquer_corrections(memoire)
+        return detail_emplacement(nom)
+
+    @app.delete("/equipements/{nom}/emplacement", dependencies=[Depends(exiger_action_locale)])
+    def revenir_a_l_automatique(nom: str) -> EmplacementDetaille:
+        """Supprime la correction : l'emplacement lu automatiquement revient."""
+        detail_emplacement(nom)  # 404 si inconnu
+        try:
+            memoire.corrections.retirer(nom)
+        except OSError as erreur:
+            journal.exception("Écriture des corrections impossible")
+            raise HTTPException(
+                status_code=500, detail="Le fichier des corrections n'a pas pu être écrit."
+            ) from erreur
+        reappliquer_corrections(memoire)
+        return detail_emplacement(nom)
 
     # La page web de la carte : ces fichiers sont servis tels quels (« / » donne index.html).
     # Le mount vient APRÈS toutes les routes : une route déclarée avant gagne toujours,
