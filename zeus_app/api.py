@@ -29,7 +29,7 @@ from fastapi import Depends, FastAPI, Header, HTTPException, Response
 from fastapi.staticfiles import StaticFiles
 
 from briques.b03_supervision import comparer, etat_initial, verifier_seuils
-from zeus_app.analyse import EtatAnalyse, SuiviAnalyse
+from zeus_app.analyse import EtatAnalyse, SuiviAnalyse, evaluer_analyse
 from zeus_app.carte import PositionsMemorisees, construire_carte
 from zeus_app.collecte import Progression
 from zeus_app.corrections import CHAMPS, CorrectionEmplacement, Corrections
@@ -252,6 +252,8 @@ def creer_api(
                         "et que le réseau est joignable."
                     )
                     return
+                # Le résultat est-il sûr ? On compare à la photo précédente AVANT de la remplacer.
+                muets, problemes = evaluer_analyse(memoire.brute, nouvelle)
                 suivi.progression("correlation", "debut", None)
                 memoire.recevoir(nouvelle)
                 suivi.progression(
@@ -266,7 +268,7 @@ def creer_api(
                     "fin",
                     f"{len(carte.sites)} site(s), {len(carte.liens)} câble(s)",
                 )
-            suivi.terminer()
+            suivi.terminer(muets, problemes)
         except Exception:
             journal.exception("L'analyse du réseau a échoué")  # le détail reste dans le journal
             suivi.echouer(

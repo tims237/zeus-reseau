@@ -197,3 +197,80 @@ def test_les_routes_post_refusent_une_requete_sans_l_en_tete_de_la_page() -> Non
         assert client.post("/analyse").status_code == 403
         assert client.get("/analyse/etat").json()["terminee"] is False  # rien n'a démarré
         assert client.post("/incidents/x/intervention").status_code == 403
+
+
+# --- analyse partielle : jamais « terminée » tout court quand le résultat n'est pas sûr ------
+
+
+def sonde_sans_parasites() -> FausseSondeLabo:
+    """Le labo seul : ni imprimante ni équipement qui tombe, donc une analyse sans doute."""
+    sonde = FausseSondeLabo()
+    del sonde.sysinfo["172.20.20.6"], sonde.sysinfo["172.20.20.7"]
+    return sonde
+
+
+def test_une_analyse_sure_n_est_pas_partielle() -> None:
+    with TestClient(api_du_labo(sonde_sans_parasites())) as client:
+        client.post("/analyse", headers=ACTION)
+        etat = attendre_la_fin(client)
+    assert etat["terminee"] is True
+    assert etat["partielle"] is False
+    assert etat["muets"] == []
+    assert etat["problemes"] == []
+
+
+def test_des_equipements_muets_rendent_l_analyse_partielle_avec_la_liste() -> None:
+    with TestClient(api_du_labo()) as client:  # avec l'imprimante et sw-tombe, muets au relevé
+        client.post("/analyse", headers=ACTION)
+        etat = attendre_la_fin(client)
+    assert etat["terminee"] is True  # elle a abouti…
+    assert etat["partielle"] is True  # … mais on le dit
+    assert sorted(etat["muets"]) == ["172.20.20.6", "sw-tombe"]
+    assert any("sw-tombe" in p and "ne répond plus" in p for p in etat["problemes"])
+
+
+def test_un_equipement_disparu_depuis_la_photo_precedente_est_signale() -> None:
+    sonde = sonde_sans_parasites()
+    with TestClient(api_du_labo(sonde)) as client:
+        client.post("/analyse", headers=ACTION)
+        assert attendre_la_fin(client)["partielle"] is False
+        del sonde.sysinfo["172.20.20.4"]  # ap-lil-01 ne répond plus à la découverte
+        client.post("/analyse", headers=ACTION)
+        etat = attendre_la_fin(client)
+    assert etat["partielle"] is True
+    assert "ap-lil-01" in etat["muets"]
+
+
+def test_un_cable_qui_disparait_alors_que_les_ports_sont_actifs_est_suspect() -> None:
+    sonde = sonde_sans_parasites()
+    with TestClient(api_du_labo(sonde)) as client:
+        client.post("/analyse", headers=ACTION)
+        attendre_la_fin(client)
+        sonde.voisins["rt-dc"] = []  # LLDP se tait des deux côtés, ports toujours « up »
+        sonde.voisins["rt-lil"] = [sonde.voisins["rt-lil"][1]]
+        client.post("/analyse", headers=ACTION)
+        etat = attendre_la_fin(client)
+    assert etat["partielle"] is True
+    assert any("rt-dc" in p and "LLDP" in p for p in etat["problemes"])
+
+
+def test_aucun_cable_du_tout_est_signale() -> None:
+    sonde = sonde_sans_parasites()
+    sonde.voisins = {}
+    with TestClient(api_du_labo(sonde)) as client:
+        client.post("/analyse", headers=ACTION)
+        etat = attendre_la_fin(client)
+    assert etat["partielle"] is True
+    assert any("Aucun câble LLDP" in p for p in etat["problemes"])
+
+
+def test_l_etat_partiel_est_remis_a_zero_au_lancement_suivant() -> None:
+    sonde = sonde_sans_parasites()
+    sonde.voisins = {}
+    with TestClient(api_du_labo(sonde)) as client:
+        client.post("/analyse", headers=ACTION)
+        assert attendre_la_fin(client)["partielle"] is True
+        sonde.voisins = FausseSondeLabo().voisins  # le réseau est de nouveau complet
+        client.post("/analyse", headers=ACTION)
+        etat = attendre_la_fin(client)
+    assert etat["partielle"] is False and etat["problemes"] == []
