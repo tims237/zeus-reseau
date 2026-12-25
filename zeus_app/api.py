@@ -353,7 +353,9 @@ def creer_api(
                     )
                     return
                 # Le résultat est-il sûr ? On compare à la photo précédente AVANT de la remplacer.
-                muets, problemes = evaluer_analyse(memoire.brute, nouvelle)
+                muets, problemes = evaluer_analyse(
+                    memoire.brute, nouvelle, list(memoire.liens_connus.values())
+                )
                 suivi.progression("correlation", "debut", None)
                 memoire.recevoir(nouvelle)
                 suivi.progression(

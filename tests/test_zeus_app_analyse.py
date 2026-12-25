@@ -274,3 +274,16 @@ def test_l_etat_partiel_est_remis_a_zero_au_lancement_suivant() -> None:
         client.post("/analyse", headers=ACTION)
         etat = attendre_la_fin(client)
     assert etat["partielle"] is False and etat["problemes"] == []
+
+
+def test_un_cable_deja_signale_coupe_ne_rend_pas_l_analyse_partielle() -> None:
+    sonde = sonde_sans_parasites()
+    with TestClient(api_du_labo(sonde)) as client:
+        client.post("/analyse", headers=ACTION)
+        attendre_la_fin(client)
+        # LLDP perd le câble rt-dc e1-1 ↔ rt-lil e1-1 (rt-dc n'a plus aucun voisin).
+        sonde.voisins["rt-dc"] = []
+        sonde.voisins["rt-lil"] = [sonde.voisins["rt-lil"][1]]
+        client.post("/analyse", headers=ACTION)
+        etat = attendre_la_fin(client)
+    assert not any("aucun voisin" in p for p in etat["problemes"])

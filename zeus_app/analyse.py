@@ -116,7 +116,9 @@ class SuiviAnalyse:
             )
 
 
-def evaluer_analyse(avant: EtatReseau | None, apres: EtatReseau) -> tuple[list[str], list[str]]:
+def evaluer_analyse(
+    avant: EtatReseau | None, apres: EtatReseau, cables_connus: list[Lien] | None = None
+) -> tuple[list[str], list[str]]:
     """Dit si le résultat d'une analyse est sûr : renvoie (muets, problèmes), vides si tout va bien.
 
     On ne devine rien : chaque problème est un fait vérifiable sur les deux photos.
@@ -124,7 +126,8 @@ def evaluer_analyse(avant: EtatReseau | None, apres: EtatReseau) -> tuple[list[s
       là à la photo précédente ;
     - un câble vu avant a disparu alors que ses deux équipements répondent et qu'un de ses
       ports est encore actif (un port tombé = câble vraiment coupé, ce n'est pas un doute) ;
-    - un équipement n'a aucun voisin LLDP alors que d'autres en ont (ou aucun câble du tout).
+    - un équipement n'a aucun voisin LLDP alors que d'autres en ont (ou aucun câble du tout),
+      sauf si son câble est déjà connu : s'il a disparu, c'est un câble coupé, signalé à part.
     """
     muets: list[str] = []
     problemes: list[str] = []
@@ -148,7 +151,8 @@ def evaluer_analyse(avant: EtatReseau | None, apres: EtatReseau) -> tuple[list[s
         if not apres.liens:
             problemes.append("Aucun câble LLDP trouvé entre les équipements")
         else:
-            branches = {n for lien in apres.liens for n in (lien.equipement_a, lien.equipement_b)}
+            tous = [*apres.liens, *(cables_connus or [])]
+            branches = {n for lien in tous for n in (lien.equipement_a, lien.equipement_b)}
             for e in apres.equipements:
                 if e.id not in branches and e.id not in muets:
                     problemes.append(f"{e.id} n'a aucun voisin LLDP alors que d'autres en ont")
