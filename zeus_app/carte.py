@@ -35,6 +35,7 @@ class PositionsMemorisees:
 
     sites: dict[str, Position] = field(default_factory=dict)  # nom du site -> sa case
     equipements: dict[str, Position] = field(default_factory=dict)  # id -> sa case dans son site
+    site_de: dict[str, str] = field(default_factory=dict)  # id -> le site où sa case a été donnée
 
 
 def _etat(equipement_id: str, incidents: list[Incident]) -> Literal["ok", "lent", "down"]:
@@ -75,6 +76,13 @@ def construire_carte(
     positions.sites = placer_sites(
         list(sites), _site_de_la_racine(photo.equipements, racine), positions.sites
     )
+    # Un équipement qui a changé de site (correction d'emplacement) perd sa case : elle venait de
+    # la grille de l'ancien site. Les autres équipements gardent la leur : rien d'autre ne bouge.
+    for nom, equipements in sites.items():
+        for e in equipements:
+            if positions.site_de.get(e.id, nom) != nom:
+                positions.equipements.pop(e.id, None)
+            positions.site_de[e.id] = nom
     profondeurs = calculer_profondeurs(racine, photo.liens)
 
     sites_sur_carte: list[SiteSurCarte] = []

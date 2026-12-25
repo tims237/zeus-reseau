@@ -1,27 +1,23 @@
-"""Démonstration : la carte sans réseau, sans SNMP, sans variable d'environnement.
+"""Démonstration : un FAUX réseau, analysé par le VRAI pipeline, sans SNMP ni configuration.
 
 Lancer :  uvicorn zeus_app.demo:app
-Puis ouvrir http://127.0.0.1:8000/ dans un navigateur.
+Puis ouvrir http://127.0.0.1:8000/ et cliquer sur « Analyser le réseau ».
 
-Le réseau est inventé et gardé en mémoire : trois sites (DC, LIL, PAR), dix équipements,
-neuf câbles. Une borne est en panne (ap-lil-02), un switch est lent (sw-par) et un port est
-tombé sur rt-lil (e1-2), pour voir les trois couleurs de la carte et la localisation 3D d'un
-port en panne (rt-lil a un emplacement complet : étage, baie, U).
+Rien n'est préchargé : la carte est vide tant qu'on n'a pas lancé l'analyse. L'analyse exécute
+le vrai collecteur (B1, B13, B2, B3), puis la vraie corrélation des pannes et le vrai calcul de la
+carte, mais la « sonde » est fausse : elle répond comme un petit réseau inventé (trois sites DC, LIL
+et PAR, dix équipements, neuf câbles). Seules les réponses du réseau sont inventées.
+Dans ce faux réseau : une borne ne répond plus (ap-lil-02), un switch est lent (sw-par) et un port
+est tombé sur rt-lil (e1-2, un câble connu) ; rt-lil a un emplacement complet (étage, baie, U).
 """
 
 from datetime import datetime
-from ipaddress import IPv4Address
 
-from zeus_app.api import Memoire, creer_api
-from zeus_core.modeles import (
-    Emplacement,
-    Equipement,
-    EtatReseau,
-    Incident,
-    Lien,
-    Releve,
-    TypeEquipement,
-)
+from fastapi import Depends, FastAPI, HTTPException
+
+from zeus_app.api import creer_api, exiger_action_locale
+from zeus_app.collecte import Progression, collecter
+from zeus_core.modeles import EtatReseau, TypeEquipement
 
 RACINE = "rt-dc"
 
@@ -92,85 +88,125 @@ _CABLES = [
     ("sw-par", "e1-2", "cam-par-01", "eth0"),
 ]
 
-_PANNE = "ap-lil-02"  # hors ligne
+_PANNE = "ap-lil-02"  # ne répond plus (SNMP muet)
 _LENT = "sw-par"  # CPU et latence au-dessus des seuils
-# Un port tombé sur un équipement à l'emplacement complet (étage, baie, U) : la localisation 3D
-# peut ainsi allumer le port en rouge.
 _PORT_EQUIPEMENT = "rt-lil"
-_PORT = "e1-2"
+_PORT = "e1-2"  # port tombé, bout d'un câble connu
+_CABLE_SCENARIO = ("rt-dc", "e1-2", "rt-par", "e1-1")  # le câble que le scénario coupe
+_MUET_SCENARIO = "cam-par-01"  # l'équipement qui, au scénario « partielle », ne répond plus
+
+PLAGE = "10.0.0.0/24"
+
+# Ce que dit sysDescr : B1 en tire le type (mots-clés) et le modèle.
+_DESCRIPTION = {
+    TypeEquipement.ROUTEUR: "Router ",
+    TypeEquipement.SWITCH: "Switch ",
+    TypeEquipement.SERVEUR: "ESXi ",
+    TypeEquipement.BORNE_WIFI: "Access point ",
+    TypeEquipement.CAMERA: "Camera ",
+}
+
+
+class SondeDemo:
+    """Une fausse sonde : répond comme un petit réseau inventé, avec l'interface de la vraie.
+
+    B1 lui donne des IP ; B2 et B3 des noms (le carnet d'adresses fait le lien).
+    """
+
+    def __init__(self) -> None:
+        self.adresses: dict[str, str] = {}
+        self._par_ip = {f"10.0.0.{n}": e for n, e in enumerate(_EQUIPEMENTS, start=1)}
+        # Scénarios de la démonstration (voir /demo/scenario) : DÉMO seulement, simulés.
+        self.cable_coupe = False
+        self.decouverte_muette: set[str] = set()  # des noms qui ne répondent plus du tout
+
+    # Pour B1
+    def ping(self, ip: str) -> bool:
+        equipement = self._par_ip.get(ip)
+        return equipement is not None and equipement[0] not in self.decouverte_muette
+
+    def lire_sysinfo(self, ip: str) -> dict[str, str] | None:
+        equipement = self._par_ip.get(ip)
+        if equipement is None:
+            return None
+        nom, type_, modele, site, batiment, etage, salle, baie, u = equipement
+        morceaux = [site, batiment, "RDC" if etage == 0 else f"E{etage}", salle]
+        if baie is not None and u is not None:
+            morceaux += [baie, f"U{u}"]
+        return {
+            "sysName": nom,
+            "sysDescr": _DESCRIPTION[type_] + modele,
+            "sysLocation": "/".join(morceaux),
+        }
+
+    # Pour B2 et B3
+    def voisins_lldp(self, equipement: str) -> list[dict[str, str]]:
+        voisins = []
+        for a, pa, b, pb in _CABLES:
+            if self.cable_coupe and (a, pa, b, pb) == _CABLE_SCENARIO:
+                continue  # LLDP ne voit plus ce câble
+            if a == equipement:
+                voisins.append({"port_local": pa, "voisin": b, "port_voisin": pb})
+            elif b == equipement:
+                voisins.append({"port_local": pb, "voisin": a, "port_voisin": pa})
+        return voisins
+
+    def etat_interfaces(self, equipement: str) -> dict[str, bool] | None:
+        if equipement == _PANNE:
+            return None  # ne répond plus en SNMP
+        ports = {}
+        for a, pa, b, pb in _CABLES:
+            if equipement in (a, b):
+                coupe = self.cable_coupe and (a, pa, b, pb) == _CABLE_SCENARIO
+                ports[pa if a == equipement else pb] = not coupe  # câble coupé : port tombé
+        if equipement == _PORT_EQUIPEMENT:
+            ports[_PORT] = False  # le port tombé
+        return ports
+
+    def cpu(self, equipement: str) -> float | None:
+        return 92.0 if equipement == _LENT else 20.0
+
+    def latence_ms(self, equipement: str) -> float | None:
+        return 150.0 if equipement == _LENT else 8.0
+
+
+_sonde = SondeDemo()
 
 
 def _photo() -> EtatReseau:
-    """La photo inventée du réseau, à l'heure actuelle."""
-    maintenant = datetime.now()
-    equipements = [
-        Equipement(
-            id=nom,
-            ip=IPv4Address(f"10.0.0.{numero}"),
-            type=type_,
-            modele=modele,
-            emplacement=Emplacement(
-                site=site, batiment=batiment, etage=etage, salle=salle, baie=baie, position_u=u
-            ),
-        )
-        for numero, (nom, type_, modele, site, batiment, etage, salle, baie, u) in enumerate(
-            _EQUIPEMENTS, start=1
-        )
-    ]
-    liens = [
-        Lien(equipement_a=a, interface_a=pa, equipement_b=b, interface_b=pb)
-        for a, pa, b, pb in _CABLES
-    ]
-    releves = [
-        Releve(
-            equipement_id=nom,
-            horodatage=maintenant,
-            repond=nom != _PANNE,
-            cpu=92.0 if nom == _LENT else 20.0,
-            latence_ms=150.0 if nom == _LENT else 8.0,
-            # Le port tombé de rt-lil : son relevé le dit, donc l'incident reste ouvert.
-            interfaces={"e1-1": True, _PORT: False} if nom == _PORT_EQUIPEMENT else {},
-        )
-        for nom, *_ in _EQUIPEMENTS
-    ]
-    return EtatReseau(horodatage=maintenant, equipements=equipements, liens=liens, releves=releves)
+    """Le vrai collecteur, sur la fausse sonde."""
+    return collecter(PLAGE, _sonde, datetime.now())
 
 
-def _memoire_de_demo() -> Memoire:
-    """Une mémoire qui connaît déjà les trois incidents ouverts de la démonstration."""
-    memoire = Memoire(RACINE)
-    ouvert_le = datetime.now()
-    memoire.incidents = {
-        f"equipement:{_PANNE}": Incident(
-            id=f"equipement:{_PANNE}",
-            equipement_id=_PANNE,
-            gravite="down",
-            ouvert_le=ouvert_le,
-            categorie="equipement",
-            titre=f"{_PANNE} ne répond plus",
-            equipements_touches=[_PANNE],
-        ),
-        f"lenteur:{_LENT}": Incident(
-            id=f"lenteur:{_LENT}",
-            equipement_id=_LENT,
-            gravite="lent",
-            ouvert_le=ouvert_le,
-            categorie="lenteur",
-            titre=f"{_LENT} est lent",
-            equipements_touches=[_LENT],
-        ),
-        f"port:{_PORT_EQUIPEMENT}/{_PORT}": Incident(
-            id=f"port:{_PORT_EQUIPEMENT}/{_PORT}",
-            equipement_id=_PORT_EQUIPEMENT,
-            interface=_PORT,
-            gravite="down",
-            ouvert_le=ouvert_le,
-            categorie="port",
-            titre=f"Port {_PORT} de {_PORT_EQUIPEMENT} tombé",
-            equipements_touches=[_PORT_EQUIPEMENT],
-        ),
-    }
-    return memoire
+def _photo_suivie(progression: Progression) -> EtatReseau:
+    """Pareil, en notant les phases réelles au fur et à mesure."""
+    return collecter(PLAGE, _sonde, datetime.now(), progression)
 
 
-app = creer_api(_photo, racine=RACINE, intervalle_s=60, memoire=_memoire_de_demo())
+def _scenarios(app: FastAPI) -> None:
+    """Routes de DÉMONSTRATION : simulent une coupure ou un équipement muet. Absentes en vrai."""
+
+    @app.post("/demo/scenario/{nom}", dependencies=[Depends(exiger_action_locale)])
+    def scenario(nom: str) -> dict[str, str]:
+        if nom == "cable-coupe":
+            _sonde.cable_coupe = True
+        elif nom == "cable-retabli":
+            _sonde.cable_coupe = False
+        elif nom == "partielle":
+            _sonde.decouverte_muette = {_MUET_SCENARIO}
+        elif nom == "complete":
+            _sonde.decouverte_muette = set()
+        else:
+            raise HTTPException(status_code=404, detail="Scénario inconnu")
+        return {"scenario": nom}
+
+
+app = creer_api(
+    _photo,
+    racine=RACINE,
+    intervalle_s=60,
+    demo=True,
+    analyse_manuelle=True,
+    prendre_photo_suivie=_photo_suivie,
+    routes_en_plus=_scenarios,
+)

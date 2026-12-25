@@ -91,3 +91,23 @@ def test_port_voisin_en_octets_malgre_un_sous_type_nom() -> None:
         sous_types_voisins={"224400.32770.1": "5"},
     )
     assert voisins[0]["port_voisin"] == "eth1"
+
+
+def test_une_adresse_muette_coute_au_plus_reprises_plus_un_delai() -> None:
+    # Un port UDP où personne ne répond : la sonde réessaie, mais le temps reste borné.
+    import socket
+    import time
+
+    from sondes.sonde_snmp import SondeSNMP
+
+    muet = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    muet.bind(("127.0.0.1", 0))
+    port = muet.getsockname()[1]
+    try:
+        sonde = SondeSNMP("x", port=port, delai_s=0.2, reprises=2)
+        debut = time.perf_counter()
+        assert sonde.ping("127.0.0.1") is False  # rien n'est inventé : pas de réponse = faux
+        duree = time.perf_counter() - debut
+    finally:
+        muet.close()
+    assert 0.5 <= duree < 2.0  # 3 tentatives de 0,2 s, pas davantage

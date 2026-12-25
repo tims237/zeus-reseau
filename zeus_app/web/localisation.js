@@ -10,10 +10,22 @@ import {
   legendeFinale,
   nombreEtages,
 } from './etapes.js';
+import { ecrireVitesse, lireVitesse } from './vitesse.js';
 
-const CLE_VITESSE = 'zeus.vitesse3d';
-const VITESSES = ['0.5', '1', '2'];
-const COULEURS_ETAT = { ok: 0x34c759, lent: 0xff9500, down: 0xff3b30 };
+// Les couleurs viennent des variables CSS (palette claire ou sombre), lues à chaque ouverture.
+let P = null;
+function lirePalette() {
+  const style = getComputedStyle(document.documentElement);
+  const c = (nom) => new THREE.Color(style.getPropertyValue(nom).trim() || '#888888');
+  const brand = c('--brand');
+  const plot = c('--plot');
+  return {
+    ok: c('--ok'), lent: c('--warn'), down: c('--down'), off: c('--off'),
+    brand, plot, ink: c('--ink'), ink2: c('--ink-2'), line: c('--line'),
+    cible: plot.clone().lerp(brand, 0.22), // dalle de l'étage de l'équipement
+  };
+}
+const couleurEtat = (etat) => P[etat] ?? P.off;
 
 // Dimensions de la scène (unités arbitraires).
 const H = 3.0; // hauteur d'un étage
@@ -34,22 +46,6 @@ export function localisationActive() {
   return session !== null;
 }
 
-function lireVitesse() {
-  try {
-    const v = window.localStorage.getItem(CLE_VITESSE);
-    return VITESSES.includes(v) ? v : '1';
-  } catch {
-    return '1'; // stockage bloqué : on garde la vitesse normale
-  }
-}
-
-function ecrireVitesse(v) {
-  try {
-    window.localStorage.setItem(CLE_VITESSE, v);
-  } catch {
-    // stockage bloqué : la vitesse ne sera pas retenue, ce n'est pas grave
-  }
-}
 
 const borne = (x) => Math.min(1, Math.max(0, x));
 const adoucir = (x) => x * x * (3 - 2 * x); // départ et arrivée en douceur
@@ -86,12 +82,12 @@ function creerEtage(cible) {
   const g = new THREE.Group();
   const dalle = new THREE.Mesh(
     new THREE.BoxGeometry(LARGEUR, SOL_ETAGE, PROFONDEUR),
-    new THREE.MeshLambertMaterial({ color: cible ? 0xdbe9ff : 0xffffff }),
+    new THREE.MeshLambertMaterial({ color: cible ? P.cible : P.plot }),
   );
   dalle.position.y = SOL_ETAGE / 2;
-  const murs = verre(LARGEUR, H - 0.2, PROFONDEUR, cible ? 0x007aff : 0xffffff, cible ? 0.08 : 0.1);
+  const murs = verre(LARGEUR, H - 0.2, PROFONDEUR, cible ? P.brand : P.plot, cible ? 0.08 : 0.1);
   murs.position.y = H / 2;
-  const aretes = contour(LARGEUR, H - 0.2, PROFONDEUR, cible ? 0x007aff : 0x8e8e93);
+  const aretes = contour(LARGEUR, H - 0.2, PROFONDEUR, cible ? P.brand : P.ink2);
   aretes.position.y = H / 2;
   g.add(dalle, murs, aretes);
   return g;
@@ -100,8 +96,8 @@ function creerEtage(cible) {
 /** La baie : cadre, graduations en U, porte à charnière. */
 function creerBaie() {
   const baie = new THREE.Group();
-  const corps = verre(RACK.l, RACK.h, RACK.p, 0x3a3a3c, 0.1);
-  const aretes = contour(RACK.l, RACK.h, RACK.p, 0x3a3a3c);
+  const corps = verre(RACK.l, RACK.h, RACK.p, P.ink, 0.1);
+  const aretes = contour(RACK.l, RACK.h, RACK.p, P.ink);
   const positions = [];
   for (let u = 0; u <= 60; u += 1) {
     const y = -RACK.h / 2 + (u * RACK.h) / 60;
@@ -112,13 +108,13 @@ function creerBaie() {
   graduations.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
   const traits = new THREE.LineSegments(
     graduations,
-    new THREE.LineBasicMaterial({ color: 0x8e8e93, transparent: true, opacity: 0.55 }),
+    new THREE.LineBasicMaterial({ color: P.ink2, transparent: true, opacity: 0.55 }),
   );
   const charniere = new THREE.Group(); // la porte pivote autour de son bord gauche
   charniere.position.set(-RACK.l / 2, 0, RACK.p / 2);
   const porte = new THREE.Mesh(
     new THREE.BoxGeometry(RACK.l, RACK.h, 0.04),
-    new THREE.MeshLambertMaterial({ color: 0xaeaeb2, transparent: true, opacity: 0.55 }),
+    new THREE.MeshLambertMaterial({ color: P.line, transparent: true, opacity: 0.7 }),
   );
   porte.position.set(RACK.l / 2, 0, 0.02);
   charniere.add(porte);
@@ -130,19 +126,19 @@ function creerBaie() {
 function creerPlaque(etat, indexPort) {
   const plaque = new THREE.Mesh(
     new THREE.BoxGeometry(PLAQUE.l, PLAQUE.h, PLAQUE.p),
-    new THREE.MeshLambertMaterial({ color: COULEURS_ETAT[etat] ?? 0x8e8e93 }),
+    new THREE.MeshLambertMaterial({ color: couleurEtat(etat) }),
   );
   const ports = [];
   for (let i = 0; i < NB_PORTS; i += 1) {
     const port = new THREE.Mesh(
       new THREE.BoxGeometry(0.07, 0.05, 0.03),
-      new THREE.MeshBasicMaterial({ color: 0x1d1d1f }),
+      new THREE.MeshBasicMaterial({ color: P.ink }),
     );
     port.position.set(-0.36 + i * 0.1, 0, PLAQUE.p / 2 + 0.015);
     plaque.add(port);
     ports.push(port);
   }
-  const halo = verre(0.2, 0.16, 0.05, 0xff3b30, 0);
+  const halo = verre(0.2, 0.16, 0.05, P.down, 0);
   halo.position.copy(ports[indexPort].position);
   halo.position.z += 0.02;
   plaque.add(halo);
@@ -175,14 +171,14 @@ function construireScene({ emplacement, etat }, indexPort) {
   }
   const couvercle = new THREE.Mesh(
     new THREE.BoxGeometry(LARGEUR + 0.5, 0.22, PROFONDEUR + 0.5),
-    new THREE.MeshLambertMaterial({ color: 0xc7c7cc }),
+    new THREE.MeshLambertMaterial({ color: P.line }),
   );
   couvercle.position.y = n * H;
   toit.add(couvercle);
   scene.add(pile, toit, etageCible);
 
   // La salle : un volume dans l'étage de l'équipement (affiché seulement si on connaît son nom).
-  const salle = contour(4.2, H - 0.4, 4.4, 0x007aff, 0);
+  const salle = contour(4.2, H - 0.4, 4.4, P.brand, 0);
   salle.position.set(-2.0, H / 2, 0);
   etageCible.add(salle);
 
@@ -231,6 +227,7 @@ export function lancerLocalisation(options) {
   const boutonRetour = document.querySelector('#retour3d');
 
   let renderer;
+  P = lirePalette();
   try {
     renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
   } catch {
@@ -288,7 +285,7 @@ export function lancerLocalisation(options) {
       const p = progres('port', t);
       const pulsation = 1 + 0.5 * Math.sin(t * 6) * p;
       const allume = monde.ports[indexPort];
-      allume.material.color.setHex(p > 0 ? 0xff3b30 : 0x1d1d1f);
+      allume.material.color.copy(p > 0 ? P.down : P.ink);
       allume.scale.setScalar(1 + p * 0.8);
       monde.halo.material.opacity = 0.55 * p * pulsation;
       monde.liseré.material.opacity = p;

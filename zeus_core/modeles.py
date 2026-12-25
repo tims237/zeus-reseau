@@ -25,6 +25,18 @@ class Emplacement(BaseModel):
     position_u: int | None = Field(default=None, ge=1, le=60)  # entre 1 et 60
 
 
+class EmplacementDetaille(BaseModel):
+    """L'emplacement d'un équipement et l'origine de chaque valeur (pour la fiche)."""
+
+    equipement_id: str
+    emplacement: Emplacement | None = None  # la valeur retenue (corrigée si elle existe)
+    automatique: Emplacement | None = None  # ce que la lecture automatique (sysLocation) a donné
+    corrige: bool = False  # vrai si une correction manuelle est appliquée
+    origine: dict[str, Literal["automatique", "corrigé à la main"]] = Field(default_factory=dict)
+    persistant: bool = False  # faux : les corrections seront perdues au redémarrage
+    sites_connus: list[str] = Field(default_factory=list)  # les sites existants, pour la page
+
+
 class Position(BaseModel):
     """Une case sur la grille de la carte ; (0, 0) est le centre."""
 
@@ -83,6 +95,9 @@ class Lien(BaseModel):
     interface_a: str  # … et son port
     equipement_b: str  # l'autre bout du câble
     interface_b: str
+    # « coupe » : le câble était vu avant et ne l'est plus. On le garde sur la carte (en
+    # rouge pointillé) au lieu de le faire disparaître : une coupure doit se VOIR.
+    etat: Literal["ok", "coupe"] = "ok"
 
 
 class Incident(BaseModel):
@@ -107,6 +122,9 @@ class Incident(BaseModel):
     ) = None  # None : incident créé à la main, sans passer par la corrélation
     titre: str = ""  # la phrase lue par l'admin, par exemple « Câble coupé entre … »
     equipements_touches: list[str] = Field(default_factory=list)  # la cause d'abord
+    # Ce que l'incident explique : par exemple les deux ports tombés d'un câble coupé.
+    # Ils sont notés ici, pas ouverts comme incidents à part : une panne, un incident.
+    symptomes: list[str] = Field(default_factory=list)
 
     @property
     def est_ouvert(self) -> bool:
@@ -116,6 +134,28 @@ class Incident(BaseModel):
         mais la valeur est recalculée à chaque lecture à partir de clos_le.
         """
         return self.clos_le is None
+
+
+class Intervention(BaseModel):
+    """Une demande d'envoyer un informaticien sur place, pour résoudre un incident.
+
+    Elle est seulement ENREGISTRÉE : aucune notification n'est envoyée tant que les alertes
+    (phase 3) n'existent pas.
+    """
+
+    incident_id: str
+    equipement_id: str
+    # Où aller : recopié de l'emplacement de l'équipement au moment de la demande.
+    site: str | None = None
+    batiment: str | None = None
+    etage: int | None = None
+    salle: str | None = None
+    baie: str | None = None
+    position_u: int | None = None
+    interface: str | None = None  # le port en cause, s'il y en a un
+    motif: str  # la phrase de l'incident, par exemple « Port e1-2 de rt-lil tombé »
+    demandee_le: datetime
+    statut: Literal["demandee", "close"] = "demandee"  # « close » quand l'incident est résolu
 
 
 class Releve(BaseModel):

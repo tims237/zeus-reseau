@@ -8,6 +8,7 @@ collecter() enchaîne les briques dans l'ordre où elles ont besoin les unes des
 Le résultat est rangé dans un EtatReseau, que l'API enverra à la carte.
 """
 
+from collections.abc import Callable
 from datetime import datetime
 from typing import Protocol
 
@@ -16,6 +17,9 @@ from briques.b02_topologie import SondeLLDP, construire_liens
 from briques.b03_supervision import SondeSupervision, relever
 from briques.b13_inventaire import lire_syslocation
 from zeus_core.modeles import Emplacement, EtatReseau
+
+# (phase, « debut » ou « fin », ce que la phase a trouvé) : sert à montrer l'avancement réel.
+Progression = Callable[[str, str, str | None], None]
 
 
 class SondeComplete(Sonde, SondeLLDP, SondeSupervision, Protocol):
@@ -42,7 +46,12 @@ def decoder_emplacement(sys_location: str | None) -> Emplacement | None:
         return None  # texte illisible, par exemple "Etage2" au lieu de "E2"
 
 
-def collecter(plage: str, sonde: SondeComplete, maintenant: datetime) -> EtatReseau:
+def collecter(
+    plage: str,
+    sonde: SondeComplete,
+    maintenant: datetime,
+    progression: Progression | None = None,
+) -> EtatReseau:
     """Prend la photo du réseau d'une plage d'adresses, à l'heure donnée.
 
     « maintenant » est donné plutôt que lu dans l'horloge, comme pour relever() :
@@ -50,8 +59,10 @@ def collecter(plage: str, sonde: SondeComplete, maintenant: datetime) -> EtatRes
     Une panne n'empêche jamais la photo : un équipement muet y figure, marqué comme
     ne répondant pas, puisque c'est justement ce qu'on veut voir.
     """
+    note = progression or (lambda *_: None)  # sans suivi : on ne note rien
     # 1. B1 : qui est là ? Il passe en premier, car B2 et B3 ont besoin de ce qu'il trouve.
     #    Puis B13 : on remplace chaque fiche par une copie qui a son emplacement décodé.
+    note("decouverte", "debut", None)
     equipements = [
         e.model_copy(update={"emplacement": decoder_emplacement(e.sys_location)})
         for e in decouvrir(plage, sonde)
@@ -61,11 +72,17 @@ def collecter(plage: str, sonde: SondeComplete, maintenant: datetime) -> EtatRes
     #    jamais écrit à la main, car les adresses changent.
     sonde.adresses = {e.id: str(e.ip) for e in equipements}
     noms = [e.id for e in equipements]
+    note("decouverte", "fin", f"{len(equipements)} équipement(s) trouvé(s)")
 
     # 3. B2 et B3 : qui est branché à qui, et dans quel état. Ils ne dépendent pas
     #    l'un de l'autre : on pourrait les inverser.
+    note("liens", "debut", None)
     liens = construire_liens(noms, sonde)
+    note("liens", "fin", f"{len(liens)} câble(s) trouvé(s)")
+    note("releves", "debut", None)
     releves = relever(noms, sonde, maintenant)
+    muets = sum(1 for r in releves if not r.repond)
+    note("releves", "fin", f"{len(releves)} relevé(s), {muets} équipement(s) muet(s)")
 
     # 4. Tout ranger dans la photo.
     return EtatReseau(horodatage=maintenant, equipements=equipements, liens=liens, releves=releves)

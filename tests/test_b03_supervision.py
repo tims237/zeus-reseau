@@ -2,7 +2,8 @@
 
 from datetime import datetime
 
-from briques.b03_supervision import comparer, relever, verifier_seuils
+from briques.b03_supervision import comparer, etat_initial, relever, verifier_seuils
+from zeus_core.modeles import Lien, Releve
 
 T1 = datetime(2026, 11, 5, 9, 0)  # premier relevé
 T2 = datetime(2026, 11, 5, 9, 1)  # relevé suivant, une minute plus tard
@@ -124,3 +125,25 @@ def test_latence_trop_elevee() -> None:
     sonde.latence["SW-LIL-02"] = 210.0
     evenements = verifier_seuils(relever(EQUIPEMENTS, sonde, T1))
     assert [e.nature for e in evenements] == ["latence_elevee"]
+
+
+def test_un_switch_de_24_ports_dont_20_non_branches_ne_donne_aucun_incident_initial() -> None:
+    # 4 ports branchés (up), 20 ports vides (down) : à la première photo, ce n'est pas une panne.
+    ports = {f"Gi1/0/{n}": n <= 4 for n in range(1, 25)}
+    releves = [Releve(equipement_id="SW", horodatage=T1, repond=True, interfaces=ports)]
+    assert etat_initial(releves, []) == []
+
+
+def test_etat_initial_signale_un_equipement_muet_et_un_cable_connu_tombe() -> None:
+    cable = Lien(equipement_a="SW", interface_a="Gi1/0/1", equipement_b="RT", interface_b="Gi0/0/0")
+    releves = [
+        Releve(
+            equipement_id="SW",
+            horodatage=T1,
+            repond=True,
+            interfaces={"Gi1/0/1": False, "Gi1/0/2": False},  # le 2 n'est pas un câble connu
+        ),
+        Releve(equipement_id="PC", horodatage=T1, repond=False),
+    ]
+    natures = [(e.equipement_id, e.nature, e.interface) for e in etat_initial(releves, [cable])]
+    assert natures == [("SW", "port_down", "Gi1/0/1"), ("PC", "injoignable", None)]

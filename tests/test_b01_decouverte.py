@@ -1,5 +1,7 @@
 """Tests de B1 Découverte, avec une fausse sondes : aucun vrai réseau n'est utilisé."""
 
+import time
+
 import pytest
 
 from briques.b01_decouverte import adresses_de_la_plage, decouvrir, deviner_type
@@ -107,3 +109,22 @@ def test_decouvrir_sans_syslocation_donne_none() -> None:
     # Le switch n'a pas de sysLocation : on note « rien », pas un texte vide.
     switch = decouvrir("10.3.0.0/28", FausseSonde())[1]
     assert switch.sys_location is None
+
+
+# --- parallélisme -----------------------------------------------------------------
+
+
+class SondeLente(FausseSonde):
+    """Comme FausseSonde, mais chaque ping attend 0,1 s : un réseau lent à répondre."""
+
+    def ping(self, ip: str) -> bool:
+        time.sleep(0.1)
+        return super().ping(ip)
+
+
+def test_decouvrir_interroge_les_adresses_en_parallele_sans_changer_l_ordre() -> None:
+    debut = time.perf_counter()
+    trouves = decouvrir("10.3.0.0/28", SondeLente())  # 14 adresses : 1,4 s si une par une
+    duree = time.perf_counter() - debut
+    assert [e.id for e in trouves] == ["RT-LIL", "SW-LIL", "10.3.0.9"]  # l'ordre des adresses
+    assert duree < 0.9  # 8 à la fois : environ 0,2 s ; large marge pour une machine chargée
